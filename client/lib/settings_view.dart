@@ -107,7 +107,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     final hub = selected == null;
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic']);
     final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
-    final title = hub ? 'Settings' : advanced ? 'Advanced settings' : _str(selected?['title']);
+    final title = hub ? 'Settings' : advanced ? 'Advanced settings' : _str(selected['title']);
     return PopScope(
       canPop: hub,
       onPopInvokedWithResult: (didPop, result) { if (!didPop && !hub && !saving) back(); },
@@ -125,7 +125,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               child: CircularProgressIndicator(strokeWidth: 2)),
           ]),
           if (!hub && advanced) Padding(padding: const EdgeInsets.only(left: 52, top: 3),
-            child: Text(_str(selected?['title']), style: TextStyle(color: colors.onSurfaceVariant))),
+            child: Text(_str(selected['title']), style: TextStyle(color: colors.onSurfaceVariant))),
           const SizedBox(height: 18),
           if (error != null) card(Row(children: [
             Expanded(child: Text(error!, style: TextStyle(color: colors.error))),
