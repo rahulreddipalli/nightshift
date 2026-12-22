@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+host/config.json
+host/*.pem
+host/*.key
+host/*.log
+client/.dart_tool/
+client/build/
+client/android/
+client/windows/
+client/.idea/
+client/.flutter-plugins*
+client/.metadata
+client/*.iml
