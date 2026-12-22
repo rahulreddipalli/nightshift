@@ -13,3 +13,5 @@ client/.idea/
 client/.flutter-plugins*
 client/.metadata
 client/*.iml
+
+client/web/

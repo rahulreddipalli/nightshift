@@ -11,6 +11,16 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nightshift/stream")
             .setMethodCallHandler { call, result ->
+                if (call.method == "openClient") {
+                    val launch = packageManager.getLaunchIntentForPackage("com.limelight.noir")
+                    if (launch == null) {
+                        result.error("stream_client", "Install Artemis before opening streaming settings.", null)
+                    } else {
+                        startActivity(launch)
+                        result.success(null)
+                    }
+                    return@setMethodCallHandler
+                }
                 if (call.method != "launch") {
                     result.notImplemented()
                     return@setMethodCallHandler

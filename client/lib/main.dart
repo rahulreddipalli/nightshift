@@ -1,54 +1,85 @@
 import 'dart:async';
-import 'dart:io';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'core.dart';
+import 'demo.dart';
+import 'artwork.dart';
 
-void main() => runApp(const Nightshift());
-const accent = Color(0xfff3bc78);
-const background = Color(0xff101219);
-const panel = Color(0xff1b202b);
+void main() => runApp(const EchoApp());
+const ink = Color(0xff0d1018);
+const surface = Color(0xff171c28);
+const raised = Color(0xff202635);
+const edge = Color(0xff30384a);
+const accent = Color(0xffa4b9ff);
+const secondaryText = Color(0xffa0a8bd);
+const green = Color(0xff98e7bd);
 
-class Nightshift extends StatelessWidget {
-  const Nightshift({super.key});
+class EchoApp extends StatelessWidget {
+  const EchoApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Nightshift',
+    title: 'Nightshift Echo',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       brightness: Brightness.dark, useMaterial3: true,
-      scaffoldBackgroundColor: background,
-      colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.dark,
-        surface: panel, primary: accent),
-      inputDecorationTheme: const InputDecorationTheme(
-        filled: true, fillColor: panel, border: OutlineInputBorder(),
+      scaffoldBackgroundColor: ink,
+      colorScheme: const ColorScheme.dark(
+        primary: accent, onPrimary: ink, surface: surface,
+        secondary: green, onSurface: Color(0xfff0f2f9),
+        outline: edge, error: Color(0xffffa7a7),
       ),
-      cardTheme: const CardThemeData(color: panel, margin: EdgeInsets.zero),
+      dividerColor: edge,
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: surface, contentPadding: const EdgeInsets.symmetric(vertical: 15, horizontal: 15),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: edge)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: edge)),
+      ),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        minimumSize: const Size(96, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+      )),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+        minimumSize: const Size(96, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        side: const BorderSide(color: edge),
+      )),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: surface, indicatorColor: raised, labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      ),
     ),
-    home: const LibraryScreen(),
+    home: const EchoScreen(),
   );
 }
 
-class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
-  @override
-  State<LibraryScreen> createState() => _LibraryScreenState();
-}
+enum EchoPage { library, favorites, origin, settings }
+enum SortMode { alphabetical, recent }
 
-class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserver {
+class EchoScreen extends StatefulWidget {
+  const EchoScreen({super.key});
+  @override
+  State<EchoScreen> createState() => _EchoScreenState();
+}
+class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   final storage = Storage();
   final search = TextEditingController();
   HostSettings settings = const HostSettings();
   Library? library;
-  String status = 'Checking host';
+  EchoPage page = EchoPage.library;
+  SortMode sort = SortMode.recent;
+  final Set<String> favourites = {};
+  final List<String> recent = [];
+  String status = 'Connecting';
   String? error;
-  bool busy = false, loaded = false, cancelled = false;
-  String? launching;
-  int generation = 0;
+  Game? launching;
+  bool busy = false, loaded = false, demo = true, cancelled = false;
+  int generation = 0, launchStep = 0;
+  bool simulatedReady = false;
+  List<Game> get games => demo ? demoTitles.map((t) => t.game).toList() : library?.games ?? [];
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    search.addListener(() => setState(() {}));
+    search.addListener(() { if (mounted) setState(() {}); });
     unawaited(initialize());
   }
   @override
@@ -60,221 +91,581 @@ class _LibraryScreenState extends State<LibraryScreen> with WidgetsBindingObserv
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted && loaded && !busy) {
-      unawaited(sync());
-    }
+    if (state == AppLifecycleState.resumed && mounted && loaded && !busy && !demo) unawaited(sync());
   }
   Future<void> initialize() async {
     try {
       final s = await storage.settings();
       final cached = s.configured ? await storage.readCache(s) : null;
+      final preferences = await storage.readPreferences();
       if (!mounted) return;
       setState(() {
         settings = s; library = cached; loaded = true;
-        status = s.configured ? 'Checking host' : 'Not connected';
+        demo = !s.configured || !supportsLiveHost;
+        status = demo ? 'Sleeping' : 'Checking connection';
+        favourites.addAll(preferences['favourites'] ?? <String>[]);
+        recent.addAll(preferences['recent'] ?? <String>[]);
       });
-      if (s.configured) await sync();
+      if (!demo) await sync();
     } catch (_) {
-      if (mounted) setState(() {
-        loaded = true; status = 'Not connected';
-        error = 'Could not read local settings. Open Settings to reconnect.';
-      });
+      if (mounted) setState(() { demo = true; loaded = true; status = 'Sleeping'; });
     }
   }
+  void savePreferences() {
+    unawaited(storage.savePreferences({'favourites': favourites.toList(), 'recent': recent}).catchError((Object _) {}));
+  }
+  void toggleFavorite(Game game) {
+    setState(() {
+      if (!favourites.add(game.id)) favourites.remove(game.id);
+    });
+    savePreferences();
+  }
+  void recordPlay(Game game) {
+    recent.remove(game.id);
+    recent.insert(0, game.id);
+    if (recent.length > 40) recent.removeLast();
+    savePreferences();
+  }
+  void navigate(EchoPage next) {
+    if (busy && launching != null) return;
+    setState(() { page = next; search.clear(); });
+  }
+  void setDemo(bool value) {
+    if (!supportsLiveHost && !value) return;
+    setState(() {
+      generation++; busy = false; demo = value; error = null;
+      status = demo ? 'Sleeping' : 'Not connected';
+      page = EchoPage.library; search.clear();
+    });
+    if (!demo && settings.configured) unawaited(sync());
+  }
   Future<void> sync({bool showError = false}) async {
-    if (!settings.configured || busy) return;
+    if (demo || !settings.configured || busy) return;
     final s = settings;
     final op = ++generation;
-    setState(() { busy = true; status = 'Syncing'; error = null; });
+    setState(() { busy = true; status = 'Syncing library'; error = null; });
     try {
       final raw = await HostApi(s).get('/v1/library');
       final lib = Library.fromJson(raw);
       await storage.writeCache(s, raw);
-      if (mounted && op == generation) {
-        setState(() { library = lib; status = 'Online'; });
-      }
-    } catch (e) {
+      if (mounted && op == generation) setState(() { library = lib; status = 'Online'; });
+    } catch (_) {
       if (mounted && op == generation) setState(() {
         status = 'Offline or sleeping';
-        if (showError || library == null) {
-          error = 'Host unavailable. Check its network, token and certificate fingerprint.';
-        }
+        if (showError || library == null) error = 'Origin unavailable. Check networking and credentials.';
       });
     } finally {
       if (mounted && op == generation) setState(() => busy = false);
     }
   }
+  Future<void> editSettings() async {
+    if (busy || !supportsLiveHost) return;
+    final s = await showDialog<HostSettings>(context: context,
+        builder: (_) => SettingsDialog(settings: settings));
+    if (s == null || !mounted) return;
+    try {
+      await storage.saveSettings(s);
+      final cached = await storage.readCache(s);
+      if (!mounted) return;
+      setState(() { settings = s; library = cached; demo = false; status = 'Checking connection'; error = null; page = EchoPage.library; });
+      await sync(showError: true);
+    } catch (e) {
+      if (mounted) setState(() => error = 'Unable to save connection: $e');
+    }
+  }
+  Future<void> wakeOrigin() async {
+    if (busy || demo || !settings.configured) return;
+    setState(() { busy = true; status = 'Sending wake request'; error = null; });
+    try {
+      await wake(settings);
+      final api = HostApi(settings);
+      final stop = DateTime.now().add(const Duration(seconds: 85));
+      while (mounted && DateTime.now().isBefore(stop)) {
+        try {
+          await api.get('/v1/status');
+          if (mounted) setState(() { busy = false; status = 'Online'; });
+          await sync(showError: true);
+          return;
+        } catch (_) { await Future<void>.delayed(const Duration(seconds: 2)); }
+      }
+      if (mounted) setState(() { status = 'Offline or sleeping'; error = 'Origin did not respond to Wake-on-LAN.'; });
+    } catch (_) {
+      if (mounted) setState(() => error = 'Wake-on-LAN failed.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+  Future<void> openPlayer() async {
+    if (demo || !supportsLiveHost) return;
+    try { await openStreamingClient(settings); }
+    catch (e) { if (mounted) setState(() => error = 'Could not open streaming client: $e'); }
+  }
   Future<void> play(Game game) async {
-    if (busy || !settings.configured || library == null) return;
+    if (busy || (!demo && (!settings.configured || library == null))) return;
+    final mode = demo;
     final s = settings;
-    final original = library!;
+    final original = library;
     setState(() {
-      busy = true; launching = game.name; status = 'Connecting'; error = null;
-      cancelled = false;
+      busy = true; launching = game; launchStep = 0; status = 'Waking Origin';
+      error = null; cancelled = false; simulatedReady = false;
     });
     try {
+      if (mode) {
+        for (int i = 0; i < 3; i++) {
+          if (!mounted || cancelled) return;
+          setState(() => launchStep = i);
+          await Future<void>.delayed(const Duration(milliseconds: 750));
+        }
+        if (!mounted || cancelled) return;
+        setState(() { simulatedReady = true; status = 'Online'; recordPlay(game); });
+        return;
+      }
       bool ready = false;
       final api = HostApi(s);
-      try {
-        await api.get('/v1/status'); ready = true;
-      } catch (_) {
-        if (!cancelled) {
-          setState(() => status = 'Waking gaming PC');
-          await wake(s);
-        }
-      }
+      try { await api.get('/v1/status'); ready = true; }
+      catch (_) { if (!cancelled) await wake(s); }
       final stop = DateTime.now().add(const Duration(seconds: 85));
       while (!ready && !cancelled && DateTime.now().isBefore(stop)) {
-        try {
-          await api.get('/v1/status'); ready = true;
-        } catch (_) {
-          await Future<void>.delayed(const Duration(seconds: 2));
-        }
+        try { await api.get('/v1/status'); ready = true; }
+        catch (_) { await Future<void>.delayed(const Duration(seconds: 2)); }
       }
-      if (cancelled || !mounted) return;
-      if (!ready) throw const SocketException('Host did not wake. Check Wake-on-LAN.');
-      setState(() => status = 'Launching stream');
-      // The Apollo app list may change while asleep; refresh before launching.
+      if (!mounted || cancelled) return;
+      if (!ready) throw StateError('Origin did not wake. Check Wake-on-LAN.');
+      setState(() => launchStep = 1);
       final raw = await api.get('/v1/library');
       final fresh = Library.fromJson(raw);
       final matches = fresh.games.where((g) => g.id == game.id).toList();
       if (matches.isEmpty) throw StateError('This game is no longer published on Apollo.');
-      if (fresh.hostName != original.hostName) throw StateError('Host identity changed. Refresh and retry.');
+      if (fresh.hostName != original!.hostName ||
+          (original.hostUuid.isNotEmpty && fresh.hostUuid != original.hostUuid)) {
+        throw StateError('Host identity changed. Refresh and retry.');
+      }
       await storage.writeCache(s, raw);
-      if (cancelled || !mounted) return;
+      if (!mounted || cancelled) return;
+      setState(() => launchStep = 2);
       await launchStream(s, fresh, matches.first);
-      if (mounted) setState(() { library = fresh; status = 'Online'; });
+      if (mounted) setState(() { library = fresh; status = 'Online'; recordPlay(game); });
     } catch (e) {
-      if (!cancelled && mounted) setState(() {
-        error = 'Could not launch: $e'; status = 'Launch failed';
-      });
+      if (mounted && !cancelled) setState(() { error = 'Could not launch: $e'; status = 'Launch failed'; });
     } finally {
-      if (mounted) setState(() { busy = false; launching = null; });
+      if (mounted && !simulatedReady) setState(() { busy = false; launching = null; if (cancelled) status = demo ? 'Sleeping' : 'Connection cancelled'; });
     }
   }
 
-  Future<void> editSettings() async {
-    if (busy) return;
-    final newSettings = await showDialog<HostSettings>(context: context,
-        builder: (context) => SettingsDialog(settings: settings));
-    if (newSettings == null || !mounted) return;
-    await storage.saveSettings(newSettings);
-    final cached = await storage.readCache(newSettings);
-    if (!mounted) return;
-    setState(() { settings = newSettings; library = cached; error = null; });
-    await sync(showError: true);
+  List<Game> filteredGames() {
+    final q = search.text.trim().toLowerCase();
+    final list = games.where((game) =>
+        game.name.toLowerCase().contains(q) &&
+        (page != EchoPage.favorites || favourites.contains(game.id))).toList();
+    list.sort((a, b) {
+      if (sort == SortMode.recent) {
+        final ai = recent.indexOf(a.id), bi = recent.indexOf(b.id);
+        final c = (ai < 0 ? 9999 : ai).compareTo(bi < 0 ? 9999 : bi);
+        if (c != 0) return c;
+        if (demo) return (demoTitle(a)?.art ?? 0).compareTo(demoTitle(b)?.art ?? 0);
+      }
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return list;
   }
-
+  Future<void> detail(Game game) async {
+    final title = demoTitle(game);
+    await showModalBottomSheet<void>(context: context, isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 620),
+      backgroundColor: surface,
+      builder: (ctx) => SafeArea(child: SingleChildScrollView(child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 25),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: edge, borderRadius: BorderRadius.circular(3)))),
+          const SizedBox(height: 16),
+          ClipRRect(borderRadius: BorderRadius.circular(14), child: AspectRatio(aspectRatio: 2.1, child: GameArtwork(game: game))),
+          const SizedBox(height: 18),
+          Text(game.name, style: const TextStyle(fontSize: 31, fontWeight: FontWeight.w800, letterSpacing: -1.3)),
+          const SizedBox(height: 4),
+          Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
+          if (title != null) ...[const SizedBox(height: 12), Text(title.description, style: const TextStyle(color: secondaryText, height: 1.5))],
+          const SizedBox(height: 22),
+          Row(children: [
+            Expanded(child: FilledButton.icon(onPressed: busy ? null : () { Navigator.pop(ctx); unawaited(play(game)); },
+                icon: const Icon(Icons.play_arrow_rounded), label: Text(demo ? 'Try launch' : 'Play now'))),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(onPressed: () { toggleFavorite(game); Navigator.pop(ctx); },
+              icon: Icon(favourites.contains(game.id) ? Icons.favorite : Icons.favorite_border),
+              label: Text(favourites.contains(game.id) ? 'Remove' : 'Favourite')),
+          ]),
+        ]),
+      ))));
+  }
   @override
   Widget build(BuildContext context) {
-    final games = (library?.games ?? <Game>[]).where((game) =>
-      game.name.toLowerCase().contains(search.text.trim().toLowerCase())).toList();
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: background,
-        title: const Row(children: [
-          Icon(Icons.nightlight_round, color: accent, size: 23), SizedBox(width: 10),
-          Text('nightshift', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.8))
-        ]),
-        actions: [
-          IconButton(tooltip: 'Refresh library', onPressed: busy ? null : () => sync(showError: true),
-              icon: const Icon(Icons.sync)),
-          IconButton(tooltip: 'Host settings', onPressed: busy ? null : editSettings,
-              icon: const Icon(Icons.settings_outlined)),
-          const SizedBox(width: 7),
-        ],
-      ),
-      body: SafeArea(child: Stack(children: [
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(padding: const EdgeInsets.fromLTRB(20, 14, 20, 13), child: Row(children: [
-            Container(width: 9, height: 9, decoration: BoxDecoration(
-                color: status == 'Online' ? const Color(0xff8bcea6) : accent, shape: BoxShape.circle)),
-            const SizedBox(width: 10),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(library?.hostName ?? 'Gaming PC', style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text(status, style: TextStyle(color: Colors.white.withValues(alpha: .6), fontSize: 12)),
+    return LayoutBuilder(builder: (context, constraints) {
+      final desktop = constraints.maxWidth >= 900;
+      return Scaffold(
+        body: SafeArea(child: Stack(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (desktop) Sidebar(selected: page, demo: demo, status: status, onNavigate: navigate),
+            Expanded(child: Column(children: [
+              buildTop(desktop),
+              if (error != null) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: Row(children: [
+                  const Icon(Icons.info_outline, color: Colors.orangeAccent, size: 18),
+                  const SizedBox(width: 8), Expanded(child: Text(error!, style: const TextStyle(color: Colors.orangeAccent))),
+                  IconButton(tooltip: 'Dismiss', onPressed: () => setState(() => error = null), icon: const Icon(Icons.close, size: 18)),
+                ])),
+              Expanded(child: !loaded ? const Center(child: CircularProgressIndicator()) : switch (page) {
+                EchoPage.library || EchoPage.favorites => libraryBody(desktop),
+                EchoPage.origin => originBody(),
+                EchoPage.settings => settingsBody(),
+              }),
             ])),
-            if (library != null) Text('${library!.games.length} games', style: const TextStyle(color: Colors.white54)),
-          ])),
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: TextField(
-            controller: search, textInputAction: TextInputAction.search,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search),
-                hintText: 'Search your library', isDense: true),
-          )),
-          if (error != null) Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 2),
-            child: Row(children: [
-              const Icon(Icons.info_outline, color: accent), const SizedBox(width: 8),
-              Expanded(child: SelectableText(error!, style: const TextStyle(color: accent))),
-            ])),
-          Padding(padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
-            child: Row(children: [
-              Text('Your library', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-              const Spacer(),
-              if (library != null && status != 'Online')
-                const Text('Saved offline', style: TextStyle(color: Colors.white54, fontSize: 12)),
-            ])),
-          Expanded(child: !loaded ? const Center(child: CircularProgressIndicator()) :
-              library == null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
-                mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.dns_outlined, size: 48, color: accent),
-                  const SizedBox(height: 16), const Text('Connect to your gaming PC',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  const Text('Sync your Apollo library once to browse it even when your host sleeps.', textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white60)),
-                  const SizedBox(height: 20),
-                  FilledButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Configure host')),
-                ]))) : games.isEmpty ? const Center(child: Text('No games match your library.'))
-              : GridView.builder(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 220,
-                    crossAxisSpacing: 14, mainAxisSpacing: 16, childAspectRatio: .68),
-                itemCount: games.length, itemBuilder: (context, i) =>
-                  GameTile(game: games[i], enabled: !busy, onPlay: () => play(games[i])),
-              )),
-        ]),
-        if (launching != null) Positioned.fill(child: ColoredBox(color: Colors.black.withValues(alpha: .84), child: Center(
-          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 350), child: Padding(padding: const EdgeInsets.all(28),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const CircularProgressIndicator(color: accent), const SizedBox(height: 24),
-              Text(launching!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 10), Text(status, style: const TextStyle(color: Colors.white70)),
-              const SizedBox(height: 20),
-              OutlinedButton(onPressed: cancelled ? null : () => setState(() { cancelled = true; status = 'Cancelling'; }),
-                child: const Text('Cancel')),
-            ])))))),
-      ])),
-    );
+          ]),
+          if (launching != null) Positioned.fill(child: launchOverlay(launching!)),
+        ])),
+        bottomNavigationBar: desktop ? null : NavigationBar(
+          selectedIndex: page.index, onDestinationSelected: (index) => navigate(EchoPage.values[index]),
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Library'),
+            NavigationDestination(icon: Icon(Icons.favorite_border), selectedIcon: Icon(Icons.favorite), label: 'Favourites'),
+            NavigationDestination(icon: Icon(Icons.dns_outlined), selectedIcon: Icon(Icons.dns_rounded), label: 'Origin'),
+            NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
+          ],
+        ),
+      );
+    });
   }
+
+  Widget buildTop(bool desktop) => Padding(
+    padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
+    child: Row(children: [
+      if (!desktop) const EchoBrand() else Text(switch (page) {
+        EchoPage.library => 'Library', EchoPage.favorites => 'Favourites',
+        EchoPage.origin => 'Origin', EchoPage.settings => 'Settings',
+      }, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
+      const Spacer(),
+      if (demo) const _Tag('DEMO', icon: Icons.science_outlined),
+      const SizedBox(width: 9),
+      if (desktop && (page == EchoPage.library || page == EchoPage.favorites))
+        SizedBox(width: 236, child: searchField()),
+      if (desktop && (page == EchoPage.library || page == EchoPage.favorites)) const SizedBox(width: 12),
+      IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
+    ]),
+  );
+  Widget searchField() => TextField(
+    controller: search,
+    decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 20), hintText: 'Search games', isDense: true),
+    textInputAction: TextInputAction.search,
+  );
+
+  Widget libraryBody(bool desktop) {
+    final filtered = filteredGames();
+    final showHero = page == EchoPage.library && search.text.trim().isEmpty && games.isNotEmpty;
+    final featured = games.firstWhere((g) => recent.isNotEmpty && g.id == recent.first, orElse: () => games.isEmpty ? const Game('', '', null, null) : games.first);
+    return CustomScrollView(slivers: [
+      if (!desktop) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 19), child: searchField())),
+      if (showHero) SliverToBoxAdapter(child: Padding(
+        padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 26),
+        child: HeroBanner(game: featured, demo: demo, onPlay: busy ? null : () => play(featured), onDetails: () => detail(featured),
+          recentlyPlayed: recent.contains(featured.id)),
+      )),
+      SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
+        child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(page == EchoPage.favorites ? 'Favourites' : 'All games',
+                style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
+            const SizedBox(height: 3),
+            Text('${filtered.length} ${filtered.length == 1 ? 'game' : 'games'}${!demo && status != 'Online' && library != null ? ' · Saved offline' : ''}',
+                style: const TextStyle(color: secondaryText, fontSize: 13)),
+          ])),
+          PopupMenuButton<SortMode>(
+            tooltip: 'Sort games', initialValue: sort,
+            onSelected: (v) => setState(() => sort = v),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: SortMode.recent, child: Text('Recently played')),
+              PopupMenuItem(value: SortMode.alphabetical, child: Text('A–Z')),
+            ],
+            child: Row(children: [Text(sort == SortMode.recent ? 'Recent' : 'A–Z', style: const TextStyle(color: secondaryText)),
+                const SizedBox(width: 6), const Icon(Icons.sort_rounded, size: 20)]),
+          ),
+        ]))),
+      if (filtered.isEmpty) SliverFillRemaining(hasScrollBody: false, child: Center(child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(page == EchoPage.favorites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: secondaryText),
+          const SizedBox(height: 14),
+          Text(page == EchoPage.favorites ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 9),
+          if (!demo && library == null) FilledButton(onPressed: editSettings, child: const Text('Connect Origin'))
+          else if (page == EchoPage.favorites) TextButton(onPressed: () => navigate(EchoPage.library), child: const Text('Browse library'))
+          else if (search.text.isNotEmpty) TextButton(onPressed: search.clear, child: const Text('Clear search')),
+        ]),
+      ))),
+      if (filtered.isNotEmpty) SliverPadding(
+        padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 28),
+        sliver: SliverGrid(delegate: SliverChildBuilderDelegate((context, i) {
+          final game = filtered[i];
+          return GameCard(game: game, favourite: favourites.contains(game.id),
+              onDetails: () => detail(game), onFavorite: () => toggleFavorite(game),
+              onPlay: busy ? null : () => play(game));
+        }, childCount: filtered.length),
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: desktop ? 275 : 250, crossAxisSpacing: 14,
+            mainAxisSpacing: 16, childAspectRatio: desktop ? 1.26 : .99,
+          )),
+      ),
+    ]);
+  }
+
+  Widget originBody() => PanelPage(children: [
+    Text(demo ? 'Demo Origin' : library?.hostName ?? 'Origin', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
+    const SizedBox(height: 8),
+    Text(demo ? 'Your demo server is simulated. No network commands will be sent.' : 'Your personal gaming PC.', style: const TextStyle(color: secondaryText)),
+    const SizedBox(height: 24),
+    Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Container(width: 52, height: 52, decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.dns_outlined, color: accent, size: 28)),
+        const SizedBox(width: 13),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Origin', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+          Text(status, style: TextStyle(color: status == 'Online' ? green : secondaryText)),
+        ])),
+        Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? green : secondaryText),
+      ]),
+      const SizedBox(height: 24),
+      _InfoRow('Library', '${games.length} games'),
+      _InfoRow('Connection', demo ? 'Simulated' : settings.configured ? 'Encrypted · Paired API' : 'Not configured'),
+      _InfoRow('Address', demo ? 'Demo only' : settings.configured ? Uri.tryParse(settings.url)?.host ?? settings.url : 'Not set'),
+      const SizedBox(height: 20),
+      Wrap(spacing: 10, runSpacing: 10, children: [
+        FilledButton.icon(onPressed: busy ? null : demo ? () => setState(() => status = status == 'Online' ? 'Sleeping' : 'Online') : settings.configured ? wakeOrigin : editSettings,
+            icon: Icon(demo && status == 'Online' ? Icons.bedtime : Icons.power_settings_new),
+            label: Text(demo && status == 'Online' ? 'Simulate sleep' : 'Wake Origin')),
+        if (!demo) OutlinedButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Connection')),
+        if (!demo) OutlinedButton.icon(onPressed: busy ? null : () => sync(showError: true), icon: const Icon(Icons.sync), label: const Text('Sync library')),
+      ]),
+    ])),
+  ]);
+
+  Widget settingsBody() => PanelPage(children: [
+    const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
+    const SizedBox(height: 22),
+    const Text('ORIGIN', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
+    const SizedBox(height: 10),
+    Panel(child: Column(children: [
+      ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.link, color: accent),
+          title: const Text('Host connection'), subtitle: Text(settings.configured ? 'Origin configured' : 'Connect to your gaming PC'),
+          trailing: const Icon(Icons.chevron_right), onTap: supportsLiveHost ? editSettings : null),
+      const Divider(),
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Demo mode'),
+          subtitle: Text(supportsLiveHost ? 'Explore Echo without waking your PC' : 'Browser preview only'), value: demo,
+          onChanged: supportsLiveHost && !busy ? setDemo : null),
+    ])),
+    const SizedBox(height: 24),
+    const Text('STREAMING', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
+    const SizedBox(height: 10),
+    Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
+          title: const Text('Streaming preferences'), subtitle: Text(demo ? 'Preview only · no actual stream' : 'Resolution, HDR, codec, bitrate and controls'),
+          trailing: const Icon(Icons.chevron_right), onTap: demo ? null : openPlayer),
+      const Divider(),
+      const Padding(padding: EdgeInsets.symmetric(vertical: 9),
+        child: Text('Echo uses your paired Artemis or Moonlight client. Configure streaming quality and input there.', style: TextStyle(color: secondaryText, height: 1.5))),
+    ])),
+    const SizedBox(height: 24),
+    const Text('Nightshift Echo  ·  0.2', style: TextStyle(color: secondaryText)),
+  ]);
+
+  Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [
+    GameArtwork(game: game),
+    const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xd90d1018), Color(0xf50d1018)]))),
+    Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460),
+        child: Panel(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const EchoBrand(), const SizedBox(height: 26),
+          Text(game.name, style: const TextStyle(fontSize: 31, letterSpacing: -1.1, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          Text(simulatedReady ? 'Demo launch complete' : demo ? 'Simulating your connection' : 'Preparing your game',
+              style: const TextStyle(color: secondaryText)),
+          const SizedBox(height: 24),
+          LinearProgressIndicator(value: simulatedReady ? 1 : (launchStep+1)/4, minHeight: 5,
+            borderRadius: BorderRadius.circular(4), backgroundColor: edge),
+          const SizedBox(height: 24),
+          for (int i = 0; i < 3; i++) Padding(padding: const EdgeInsets.only(bottom: 16), child: Row(children: [
+            Icon(simulatedReady || i < launchStep ? Icons.check_circle : i == launchStep ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                color: simulatedReady || i < launchStep ? green : i == launchStep ? accent : secondaryText, size: 22),
+            const SizedBox(width: 12),
+            Text(const ['Wake Origin', 'Check game availability', 'Connect streaming client'][i], style: TextStyle(color: i <= launchStep ? Colors.white : secondaryText)),
+          ])),
+          if (simulatedReady) const Text('No PC was woken and no streaming connection was opened.', style: TextStyle(color: secondaryText, height: 1.4)),
+          const SizedBox(height: 12),
+          SizedBox(width: double.infinity, child: OutlinedButton(onPressed: cancelled ? null : () {
+            if (simulatedReady) setState(() { simulatedReady = false; launching = null; busy = false; });
+            else setState(() { cancelled = true; status = 'Cancelling'; });
+          }, child: Text(simulatedReady ? 'Return to library' : cancelled ? 'Cancelling…' : 'Cancel'))),
+        ])),
+      ))),
+  ]));
 }
 
-class GameTile extends StatelessWidget {
-  final Game game;
-  final bool enabled;
-  final VoidCallback onPlay;
-  const GameTile({super.key, required this.game, required this.enabled, required this.onPlay});
+class EchoBrand extends StatelessWidget {
+  const EchoBrand({super.key});
   @override
-  Widget build(BuildContext context) {
-    final art = game.art;
-    return Card(clipBehavior: Clip.antiAlias, child: InkWell(
-      onTap: enabled ? onPlay : null,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(child: Stack(fit: StackFit.expand, children: [
-          if (art != null) Image.memory(art, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback())
-          else fallback(),
-          const Positioned(right: 10, bottom: 10, child: CircleAvatar(backgroundColor: accent,
-            foregroundColor: background, radius: 19, child: Icon(Icons.play_arrow_rounded))),
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+    Container(width: 38, height: 38, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(11)),
+      child: const Icon(Icons.graphic_eq_rounded, color: ink, size: 26)),
+    const SizedBox(width: 10),
+    const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('NIGHTSHIFT', style: TextStyle(color: secondaryText, fontWeight: FontWeight.w800, fontSize: 9, letterSpacing: 2)),
+      Text('echo', style: TextStyle(fontSize: 29, height: .98, fontWeight: FontWeight.w800, letterSpacing: -1.5)),
+    ]),
+  ]);
+}
+
+class Sidebar extends StatelessWidget {
+  final EchoPage selected;
+  final bool demo;
+  final String status;
+  final ValueChanged<EchoPage> onNavigate;
+  const Sidebar({super.key, required this.selected, required this.demo, required this.status, required this.onNavigate});
+  @override
+  Widget build(BuildContext context) => Container(width: 216,
+    decoration: const BoxDecoration(color: Color(0xff11151f), border: Border(right: BorderSide(color: edge))),
+    padding: const EdgeInsets.all(20),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const EchoBrand(),
+      const SizedBox(height: 42),
+      for (int i = 0; i < EchoPage.values.length; i++)
+        Padding(padding: const EdgeInsets.only(bottom: 7), child: Material(
+          color: selected.index == i ? raised : Colors.transparent, borderRadius: BorderRadius.circular(10),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            leading: Icon(const [Icons.grid_view_rounded, Icons.favorite_border, Icons.dns_outlined, Icons.settings_outlined][i], color: selected.index == i ? accent : secondaryText),
+            title: Text(const ['Library', 'Favourites', 'Origin', 'Settings'][i], style: TextStyle(color: selected.index == i ? Colors.white : secondaryText, fontWeight: selected.index == i ? FontWeight.w700 : FontWeight.w500)),
+            onTap: () => onNavigate(EchoPage.values[i]),
+          ),
+        )),
+      const Spacer(),
+      InkWell(onTap: () => onNavigate(EchoPage.origin), borderRadius: BorderRadius.circular(10),
+        child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: edge)),
+          child: Row(children: [
+            Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? green : secondaryText),
+            const SizedBox(width: 10),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(demo ? 'Demo Origin' : 'Origin', style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(status, style: const TextStyle(color: secondaryText, fontSize: 12), overflow: TextOverflow.ellipsis),
+            ])),
+          ]))),
+    ]),
+  );
+}
+
+class HeroBanner extends StatelessWidget {
+  final Game game;
+  final bool demo, recentlyPlayed;
+  final VoidCallback? onPlay;
+  final VoidCallback onDetails;
+  const HeroBanner({super.key, required this.game, required this.demo, required this.onPlay, required this.onDetails, required this.recentlyPlayed});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+    final wide = c.maxWidth > 580;
+    return SizedBox(height: wide ? 310 : 272, child: ClipRRect(borderRadius: BorderRadius.circular(17),
+      child: Stack(fit: StackFit.expand, children: [
+        GameArtwork(game: game),
+        DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+          begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
+          end: wide ? Alignment.centerRight : Alignment.topCenter,
+          colors: const [Color(0xf20d1018), Color(0xbb0d1018), Color(0x100d1018)],
+          stops: wide ? const [0,.40,1] : const [0,.40,1],
+        ))),
+        Padding(padding: EdgeInsets.all(wide ? 28 : 20),
+          child: Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(recentlyPlayed ? 'CONTINUE PLAYING' : 'FEATURED IN YOUR LIBRARY',
+                style: const TextStyle(color: accent, letterSpacing: 1.7, fontWeight: FontWeight.w700, fontSize: 11)),
+            const SizedBox(height: 10),
+            Text(game.name, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: wide ? 45 : 33, fontWeight: FontWeight.w900, height: 1.03, letterSpacing: -1.8)),
+            if (demoTitle(game) != null) ...[const SizedBox(height: 8), Text(demoTitle(game)!.genre, style: const TextStyle(color: secondaryText))],
+            const SizedBox(height: 20),
+            Row(children: [
+              FilledButton.icon(onPressed: onPlay, icon: const Icon(Icons.play_arrow_rounded, size: 23), label: Text(demo ? 'Try launch' : 'Play now')),
+              const SizedBox(width: 10),
+              OutlinedButton(onPressed: onDetails, style: OutlinedButton.styleFrom(backgroundColor: const Color(0x77151b25), foregroundColor: Colors.white), child: const Text('Details')),
+            ]),
+          ])),
+      ])));
+  });
+}
+
+class GameCard extends StatelessWidget {
+  final Game game;
+  final bool favourite;
+  final VoidCallback onDetails, onFavorite;
+  final VoidCallback? onPlay;
+  const GameCard({super.key, required this.game, required this.favourite, required this.onDetails, required this.onFavorite, required this.onPlay});
+  @override
+  Widget build(BuildContext context) => Material(
+    color: surface, borderRadius: BorderRadius.circular(13), clipBehavior: Clip.antiAlias,
+    child: InkWell(onTap: onDetails, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: Stack(fit: StackFit.expand, children: [
+        GameArtwork(game: game),
+        const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0x000d1018), Color(0x770d1018)], begin: Alignment.topCenter, end: Alignment.bottomCenter))),
+        Positioned(top: 6, right: 6, child: IconButton.filledTonal(
+          tooltip: favourite ? 'Remove favourite' : 'Add favourite', onPressed: onFavorite,
+          style: IconButton.styleFrom(backgroundColor: const Color(0xc8171c28), foregroundColor: favourite ? accent : Colors.white),
+          icon: Icon(favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 19),
+        )),
+      ])),
+      Padding(padding: const EdgeInsets.fromLTRB(11, 7, 7, 7), child: Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          const SizedBox(height: 3),
+          Text(demoTitle(game)?.genre ?? 'On Origin', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: secondaryText, fontSize: 11)),
         ])),
-        Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 13), child:
-          Text(game.name, maxLines: 2, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-      ]),
-    ));
-  }
-  Widget fallback() => Container(decoration: const BoxDecoration(
-      gradient: LinearGradient(colors: [Color(0xff293345), Color(0xff171e29)],
-          begin: Alignment.topLeft, end: Alignment.bottomRight)),
-      child: const Center(child: Icon(Icons.sports_esports_outlined, color: Colors.white38, size: 45)));
+        IconButton(tooltip: 'Play ${game.name}', onPressed: onPlay,
+            icon: const Icon(Icons.play_arrow_rounded, color: accent, size: 25)),
+      ])),
+    ])),
+  );
+}
+
+class _Tag extends StatelessWidget {
+  final String text;
+  final IconData icon;
+  const _Tag(this.text, {required this.icon});
+  @override
+  Widget build(BuildContext context) => Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+    decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(8)),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 14, color: accent), const SizedBox(width: 5),
+      Text(text, style: const TextStyle(color: accent, fontSize: 11, letterSpacing: 1, fontWeight: FontWeight.bold)),
+    ]));
+}
+
+class Panel extends StatelessWidget {
+  final Widget child;
+  const Panel({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(19), decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: edge)), child: child);
+}
+class PanelPage extends StatelessWidget {
+  final List<Widget> children;
+  const PanelPage({super.key, required this.children});
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
+    child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 700),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children))));
+}
+class _InfoRow extends StatelessWidget {
+  final String label, value;
+  const _InfoRow(this.label, this.value);
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 9), child: Row(children: [
+    Text(label, style: const TextStyle(color: secondaryText)), const SizedBox(width: 30),
+    Expanded(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600))),
+  ]));
 }
 
 class SettingsDialog extends StatefulWidget {
@@ -304,18 +695,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
   }
   @override
   Widget build(BuildContext context) {
-    const labels = ['Host HTTPS URL', 'Access token', 'Certificate fingerprint',
+    const labels = ['Origin HTTPS URL', 'Access token', 'Certificate fingerprint',
       'Ethernet MAC address', 'LAN broadcast address', 'Moonlight / Artemis executable'];
-    return AlertDialog(title: const Text('Host settings'), content: SizedBox(width: 470,
+    return AlertDialog(title: const Text('Connect Origin'), content: SizedBox(width: 470,
       child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Copy the private connection details from the Nightshift host setup.', style: TextStyle(color: Colors.white60)),
+        const Text('Copy your private connection details from Origin setup.', style: TextStyle(color: secondaryText)),
         const SizedBox(height: 16),
-        for (int i = 0; i < (Platform.isWindows ? 6 : 5); i++)
+        for (int i = 0; i < (isDesktopClient ? 6 : 5); i++)
           Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(
             controller: fields[i], obscureText: i == 1, autocorrect: false, enableSuggestions: false,
             decoration: InputDecoration(labelText: labels[i]),
           )),
-        if (error != null) Text(error!, style: const TextStyle(color: accent)),
+        if (error != null) Text(error!, style: const TextStyle(color: Colors.orangeAccent)),
       ]))),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(onPressed: save, child: const Text('Save and sync'))],

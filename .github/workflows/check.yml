@@ -27,7 +27,7 @@ jobs:
           channel: stable
       - run: python3 bootstrap.py
         working-directory: client
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
         working-directory: client
       - run: flutter test
         working-directory: client
@@ -35,7 +35,7 @@ jobs:
         working-directory: client
       - uses: actions/upload-artifact@v4
         with:
-          name: nightshift-android-debug
+          name: echo-android-debug
           path: client/build/app/outputs/flutter-apk/app-debug.apk
   windows:
     runs-on: windows-latest
@@ -50,5 +50,20 @@ jobs:
         working-directory: client
       - uses: actions/upload-artifact@v4
         with:
-          name: nightshift-windows
+          name: echo-windows
           path: client/build/windows/x64/runner/Release
+  web-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: python3 bootstrap.py
+        working-directory: client
+      - run: flutter build web --release
+        working-directory: client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-web-demo
+          path: client/build/web

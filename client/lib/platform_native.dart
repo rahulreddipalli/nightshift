@@ -1,0 +1,136 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'models.dart';
+
+bool get supportsLiveHost => Platform.isAndroid || Platform.isWindows;
+bool get isDesktopClient => Platform.isWindows;
+
+Future<void> openStreamingClient(HostSettings settings) async {
+  if (Platform.isAndroid) {
+    await const MethodChannel('nightshift/stream').invokeMethod('openClient');
+  } else if (Platform.isWindows) {
+    if (!await File(settings.desktopExe).exists()) {
+      throw const FileSystemException('Desktop streaming client not found. Check Settings.');
+    }
+    await Process.start(settings.desktopExe, [], runInShell: false,
+        mode: ProcessStartMode.detached);
+  } else {
+    throw UnsupportedError('Use Android or Windows.');
+  }
+}
+
+Future<void> wake(HostSettings settings) async {
+  final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+  try {
+    socket.broadcastEnabled = true;
+    final packet = magicPacket(settings.mac);
+    for (var i = 0; i < 3; i++) {
+      socket.send(packet, InternetAddress(settings.broadcast), 9);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+  } finally {
+    socket.close();
+  }
+}
+
+class Storage {
+  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  Future<Map<String, List<String>>> readPreferences() async {
+    try {
+      final raw = await _secure.read(key: 'echo-prefs-v1');
+      if (raw == null) return {};
+      final data = jsonDecode(raw) as Map;
+      return data.map((key, value) => MapEntry(key.toString(), List<String>.from(value as List)));
+    } catch (_) { return {}; }
+  }
+  Future<void> savePreferences(Map<String,List<String>> prefs) =>
+    _secure.write(key: 'echo-prefs-v1', value: jsonEncode(prefs));
+  Future<HostSettings> settings() async {
+    final s = await _secure.read(key: 'host-v1');
+    return s == null ? const HostSettings() :
+      HostSettings.fromJson(Map<String, dynamic>.from(jsonDecode(s) as Map));
+  }
+  Future<void> saveSettings(HostSettings s) =>
+      _secure.write(key: 'host-v1', value: jsonEncode(s.toJson()));
+  Future<File> _cache(HostSettings s) async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    return File('${dir.path}/library-${s.cacheKey}.json');
+  }
+  Future<Library?> readCache(HostSettings s) async {
+    try {
+      final f = await _cache(s);
+      return Library.fromJson(Map<String, dynamic>.from(jsonDecode(await f.readAsString()) as Map));
+    } catch (_) {
+      return null;
+    }
+  }
+  Future<void> writeCache(HostSettings s, Map<String, dynamic> data) async {
+    final f = await _cache(s);
+    final temp = File('${f.path}.tmp');
+    await temp.writeAsString(jsonEncode(data), flush: true);
+    await temp.rename(f.path);
+  }
+}
+
+class HostApi {
+  final HostSettings settings;
+  HostApi(this.settings);
+  Future<Map<String, dynamic>> get(String path) async {
+    // Empty trust store: the locally copied SHA-256 certificate is the trust anchor.
+    final client = HttpClient(context: SecurityContext(withTrustedRoots: false));
+    client.connectionTimeout = const Duration(seconds: 4);
+    client.badCertificateCallback = (cert, host, port) =>
+        sha256.convert(cert.der).toString() == settings.pin &&
+        DateTime.now().isBefore(cert.endValidity) &&
+        DateTime.now().isAfter(cert.startValidity);
+    try {
+      final request = await client.getUrl(Uri.parse(settings.url).resolve(path))
+          .timeout(const Duration(seconds: 5));
+      request.followRedirects = false;
+      request.headers.set('Authorization', 'Bearer ${settings.token}');
+      final response = await request.close().timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) {
+        throw HttpException('Host returned HTTP ${response.statusCode}');
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(const Duration(seconds: 10))) {
+        bytes.add(chunk);
+        if (bytes.length > 40 * 1024 * 1024) throw const FormatException('Library is too large');
+      }
+      final value = Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes.takeBytes())) as Map);
+      if (value['version'] != 1) throw const FormatException('Host API version not supported');
+      return value;
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
+
+Future<void> launchStream(HostSettings s, Library lib, Game game) async {
+  if (Platform.isAndroid) {
+    await const MethodChannel('nightshift/stream').invokeMethod('launch', {
+      'hostName': lib.hostName, 'hostUuid': lib.hostUuid,
+      'gameName': game.name, 'gameUuid': game.uuid,
+    });
+    return;
+  }
+  if (Platform.isWindows) {
+    if (game.name.startsWith('-') || lib.hostAddress.startsWith('-')) {
+      throw const FormatException('Invalid streaming argument.');
+    }
+    if (!await File(s.desktopExe).exists()) {
+      throw const FileSystemException('Desktop streaming client not found. Check Settings.');
+    }
+    await Process.start(s.desktopExe, ['stream', lib.hostAddress, game.name],
+        runInShell: false, mode: ProcessStartMode.detached);
+    return;
+  }
+  throw UnsupportedError('Use the Android or Windows build.');
+}
