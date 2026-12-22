@@ -1,0 +1,98 @@
+# Nightshift
+
+**Your hardware. Your library. Available even while the host sleeps.**
+
+A personal cloud gaming launcher for Android and Windows. Nightshift is a distinct library UI that hands selected games to your existing Apollo/Artemis (or compatible Moonlight desktop) streaming setup. It does not recreate a commercial cloud gaming interface or duplicate the streaming engine.
+
+## Status: first MVP (source)
+
+- Read-only Apollo application discovery, with cached cover art and offline search.
+- One-tap Wake-on-LAN, wait for host, revalidate the game, then launch.
+- Android: Artemis `ShortcutTrampoline` by Apollo app UUID or name.
+- Windows: Moonlight-compatible `stream HOST APP` command.
+- Locally generated certificate, fingerprint-pinned HTTPS, secret stored using platform secure storage.
+- Local-only Apollo connect/disconnect event API, grace period, reconnect cancellation and conservative input guard.
+- Optional locally configured mode-change commands. Automatic sleep is **off** until hardware validation.
+
+Not yet tested on real Windows/Android hardware. This repository contains source and CI recipes, not prebuilt or signed binaries. Flutter compilation depends on running the included workflow or having a current Flutter SDK. There is no embedded video player, guaranteed dark resume, automatic local display restoration, or built-in RGB integration in this version. The stream handoff may show Artemis/Moonlight's own connection UI or a Windows desktop during a slow game launch. The plan for these is in [Hardware validation](docs/hardware.md).
+
+## Host (Windows 11, RTX 5090)
+
+Prerequisites: Apollo already installed; applications published in its UI; Python 3.12; Windows user logged in; Ethernet with S3 Wake-on-LAN configured. Use a static DHCP reservation for the host.
+
+From PowerShell:
+
+```powershell
+cd host
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m nightshift.setup --apps "C:\Path\To\Apollo\config\apps.json" --name "Exact name shown in Artemis" --address "192.168.1.50" --mac "00:11:22:33:44:55"
+.\.venv\Scripts\python.exe -m nightshift.server
+```
+
+Replace the sample address, MAC, and path. You can use `--artwork-root "C:\Path\To\Apollo\assets"` for an additional trusted directory; repeat it for other directories. The host only exports image data from configured roots and never exposes app commands or credentials. Optionally pass `--uuid` with the actual Apollo host UUID. Otherwise Android uses the paired host's name.
+
+The setup command prints the URL, bearer access token, SHA-256 certificate fingerprint and MAC. Copy these into Nightshift over a private channel. Keep `host/config.json`, `host/config.pem` and `host/config.key` private. The token is a shared read-only library credential, not a Windows password or a replacement for Artemis/Apollo pairing.
+
+Allow TCP 8765 on the Windows firewall **only for your trusted LAN/private subnet**. Do not port-forward it. Internet use would require a private VPN plus a separate Wake-on-LAN relay. Restrict generated key/config files with Windows ACLs to the logged-in user; the setup tool's chmod is not equivalent to NTFS ACL enforcement.
+
+Pair Artemis and the desktop streaming client with Apollo in the normal way first. Apollo manages stream permissions, resolution, HDR, HEVC and game launch. For newly paired clients, enable required launch/input permissions in Apollo.
+
+## Client
+
+Install the current stable Flutter SDK and tooling (Android SDK / Visual Studio C++ desktop development). From the project root:
+
+```sh
+cd client
+python bootstrap.py
+flutter test
+flutter run
+```
+
+The bootstrap produces standard Android and Windows build scaffolding, then installs the native Android bridge. It overwrites generated platform files when rerun; place custom platform additions in the source template rather than generated files. To build:
+
+```sh
+flutter build apk --debug
+flutter build windows --release
+```
+
+GitHub Actions is configured to run checks and upload Android debug APK and Windows release directory artifacts on successful builds. Nothing is signed for store distribution.
+
+Open Settings and enter the host details. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and set **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** in Artemis/Moonlight itself; Nightshift does not alter those settings. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
+
+## Apollo lifecycle integration
+
+In Apollo's client-specific connect/resume and disconnect/pause commands, configure these separately for each exclusive trusted streaming client. Use absolute paths to the virtualenv Python executable, host directory and config. The hook is local-only; the user account must be able to read the config. Run both in the same Windows interactive user session as Nightshift.
+
+```
+"C:\Nightshift\host\.venv\Scripts\python.exe" -m nightshift.hook connect phone --config "C:\Nightshift\host\config.json"
+"C:\Nightshift\host\.venv\Scripts\python.exe" -m nightshift.hook disconnect phone --config "C:\Nightshift\host\config.json"
+```
+
+Set working directory to `C:\Nightshift\host` (or install the host package into that venv; see alternative below). Use a different identifier (e.g. `velka`) for each client. Do not count the same connection twice. If your Apollo version does not expose reliable connect/disconnect hooks, **leave auto_sleep disabled**. Built-in Virtual Display app may skip scripts; use published games. For convenience, set `PYTHONPATH=C:\Nightshift\host` in your interactive environment, or create a local `.cmd` wrapper that changes directory before invoking the hook.
+
+A manual local override can run `python -m nightshift.hook local --config ...` from the host directory. Create a desktop shortcut and global shortcut key to that command. It cancels pending sleep. Local input after a stream disconnect is conservatively treated as physical use (remote input can also cancel it).
+
+For optional sleep, first verify real events and the grace period in logs; then set `auto_sleep` to `true` in local JSON and restart Nightshift. Any active known streaming client cancels sleep; a new input event during the grace period cancels it. Only run this if all streams are covered by hooks. The host starts in local mode; a restart or unexpected missing hook fails safe (no automatic sleep). A connection storm, missed event, other software, race or an untracked stream can still break assumptions. Keep sleep off until tested.
+
+Run in the logged-in account (Task Scheduler: at logon, run only when user logged on, working directory host). Do not enable Windows automatic login just to make this demo work: that is a separate physical-security tradeoff.
+
+## Open source interfaces
+
+- [Apollo](https://github.com/ClassicOldSong/Apollo) app configuration and virtual displays.
+- [Apollo client commands](https://github.com/ClassicOldSong/Apollo/wiki/Client-Commands).
+- [Artemis ShortcutTrampoline](https://github.com/ClassicOldSong/moonlight-android/blob/moonlight-noir/app/src/main/java/com/limelight/ShortcutTrampoline.java) and its exported activity; source confirms `Name`, `UUID`, `AppName`, `AppUUID`.
+- [ApolloLauncherExport](https://github.com/ClassicOldSong/ApolloLauncherExport) demonstrates Android launcher integration.
+- [Moonlight Qt](https://github.com/moonlight-stream/moonlight-qt/issues/1134) documents direct stream launch CLI in project discussion.
+- [Corsair iCUE Python SDK](https://github.com/CorsairOfficial/cue-sdk-python) for later RGB controller integration.
+
+Nightshift is independent orchestration code, calls the installed applications, and doesn't bundle their code. If a desktop fork no longer supports the Moonlight-compatible CLI, use the official compatible build or adapt the launcher command.
+
+## Tests
+
+```sh
+cd host
+python -m unittest discover -s tests -v
+```
+
+Host tests cover auth separation, app discovery, artwork path bounds, session state, reconnect, and local input safety. Client tests cover packet generation, parsing, and TLS configuration validation.
