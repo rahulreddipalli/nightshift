@@ -81,12 +81,17 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
 
   Widget card(Widget child, {EdgeInsets padding = const EdgeInsets.all(16)}) {
     final colors = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10), padding: padding,
-      decoration: BoxDecoration(color: colors.surface,
-        border: Border.all(color: colors.outline.withValues(alpha: .75)),
-        borderRadius: BorderRadius.circular(14)),
-      child: child,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: colors.surface,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: colors.outline.withValues(alpha: .75)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(padding: padding, child: child),
+      ),
     );
   }
   Widget routeTile(IconData icon, String title, String description, VoidCallback onTap) => card(
