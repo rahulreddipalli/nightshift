@@ -1,0 +1,36 @@
+# Echo Android engine integration
+
+This is a modified combined application, not an official Artemis release. Echo's
+Flutter library UI runs as the launcher of the native Artemis application. The
+native stream settings, pairing, host management, profiles, controller support,
+virtual-display preferences, network protocol and video/audio playback are
+provided by the pinned upstream code. No separate Artemis install is needed.
+
+- Upstream: https://github.com/ClassicOldSong/moonlight-android
+- Source revision: `c5cf27f4dc822db0e863c4691e7a70c74bea977a`, including recursive
+  native submodules.
+- Credits: Cameron Gutman, Diego Waxemberg, Aaron Neyer, Andrew
+  (andrewanyname), ClassicOldSong, and the Moonlight and Artemis contributors;
+  see the upstream README and Git history.
+- Changes for Nightshift: custom launcher and method channel, app identity,
+  preview signing/ABI configuration, launcher icon, settings accent, and local
+  Android AAR build integration. No edits to the streaming algorithms.
+- Each Android release includes a complete corresponding source archive with
+  pinned upstream source, recursive submodules, Echo client source, build scripts
+  and original upstream notices. The release targets modern ARM64 non-root
+  Android and is not a root-only build.
+
+## Testing
+
+1. Install Nightshift-Echo.apk. Open Settings > Streaming preferences; change
+   resolution/bitrate/codec then return and reopen to confirm persistence.
+2. Enter Settings > Streaming hosts; discover Apollo or add its IP, then pair
+   via the PIN in the Apollo web UI. Check Apollo permissions.
+3. Test an app from the native app grid first; then configure Origin and launch
+   the same app from Echo's library. Check that native stream settings are used.
+4. Test gamepad, touch/mouse modes, HDR, codec selection, fold/unfold, external
+   display/profiles and return-to-library behavior on actual devices.
+
+Pairing data is new because the integrated app has a different Android package
+ID from Artemis and the old handoff app. No automatic import of app-private data.
+An actual stream cannot be validated by a Flutter widget test.

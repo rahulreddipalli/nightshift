@@ -73,6 +73,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   bool busy = false, loaded = false, demo = true, cancelled = false;
   int generation = 0, launchStep = 0;
   bool simulatedReady = false;
+  bool embeddedStreaming = false;
   List<Game> get games => demo ? demoTitles.map((t) => t.game).toList() : library?.games ?? [];
 
   @override
@@ -82,6 +83,9 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     search.addListener(() { if (mounted) setState(() {}); });
     if (supportsLiveHost) {
       unawaited(initialize());
+      unawaited(hasEmbeddedStreaming().then((embedded) {
+        if (mounted) setState(() => embeddedStreaming = embedded);
+      }));
     } else {
       // The browser and unsupported desktop platforms are intentionally demo-only.
       // Do not touch native secure-storage plugins in these environments.
@@ -204,9 +208,14 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     }
   }
   Future<void> openPlayer() async {
-    if (demo || !supportsLiveHost) return;
+    if (!supportsLiveHost || (demo && !embeddedStreaming)) return;
     try { await openStreamingClient(settings); }
     catch (e) { if (mounted) setState(() => error = 'Could not open streaming client: $e'); }
+  }
+  Future<void> manageHosts() async {
+    if (!embeddedStreaming) return;
+    try { await manageStreamingHosts(); }
+    catch (e) { if (mounted) setState(() => error = 'Could not open host pairing: $e'); }
   }
   Future<void> play(Game game) async {
     if (busy || (!demo && (!settings.configured || library == null))) return;
@@ -472,14 +481,23 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     const SizedBox(height: 10),
     Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
-          title: const Text('Streaming preferences'), subtitle: Text(demo ? 'Preview only · no actual stream' : 'Resolution, HDR, codec, bitrate and controls'),
-          trailing: const Icon(Icons.chevron_right), onTap: demo ? null : openPlayer),
+          title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Resolution, HDR, codec, bitrate and controls' : 'Available when connected'),
+          trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
+      if (embeddedStreaming) ...[
+        const Divider(),
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.devices, color: accent),
+            title: const Text('Streaming hosts'), subtitle: const Text('Discover, pair and manage your real Apollo PCs'),
+            trailing: const Icon(Icons.chevron_right), onTap: manageHosts),
+      ],
       const Divider(),
-      const Padding(padding: EdgeInsets.symmetric(vertical: 9),
-        child: Text('Echo uses your paired Artemis or Moonlight client. Configure streaming quality and input there.', style: TextStyle(color: secondaryText, height: 1.5))),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Text(embeddedStreaming
+            ? 'Powered by the integrated Artemis streaming engine. Changes apply to streams launched from Echo. Pair your PC once in Streaming hosts.'
+            : 'Echo uses your paired streaming client. Configure streaming quality and input there.',
+            style: const TextStyle(color: secondaryText, height: 1.5))),
     ])),
     const SizedBox(height: 24),
-    const Text('Nightshift Echo  ·  0.2.1', style: TextStyle(color: secondaryText)),
+    const Text('Nightshift Echo  ·  0.3.0', style: TextStyle(color: secondaryText)),
   ]);
 
   Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [

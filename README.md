@@ -2,17 +2,17 @@
 
 **Your hardware. Your library. Available even while the host sleeps.**
 
-A personal cloud gaming launcher for Android and Windows. Nightshift is a distinct library UI that hands selected games to your existing Apollo/Artemis (or compatible Moonlight desktop) streaming setup. It does not recreate a commercial cloud gaming interface or duplicate the streaming engine.
+A personal cloud gaming launcher for Android and Windows. Nightshift is a distinct library UI for Apollo-powered personal cloud gaming. Echo Android embeds the open-source Artemis streaming engine; Echo Windows uses a compatible installed Moonlight desktop client.
 
-## Echo 0.2 — client-first update
+## Echo 0.3 — integrated Android streaming
 
 **Origin** is the Python host; **Echo** is the Android/Windows client. The streaming stack remains Apollo/Artemis (or compatible Moonlight desktop).
 
-Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Demo mode never sends a network packet or invokes a streaming client. Native builds can connect via Settings; the browser build is deliberately demo-only. Stream quality, pairing, controller settings and video playback remain in the installed streaming client, accessible from Echo settings on a live host setup.
+Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo library actions never send network commands. Native builds can connect via Settings; the browser build is deliberately demo-only. On Android, Settings > Streaming preferences opens the integrated native preferences even without Origin configured. Settings > Streaming hosts explicitly opens real PC discovery/pairing. Native Artemis settings and playback share one app, database and preference store.
 
 ### Android installation
 
-Download the raw `Nightshift-Echo.apk` from the [GitHub Releases](https://github.com/rahulreddipalli/nightshift/releases) Android preview. No ZIP extraction, Flutter SDK or PC is required. This preview targets 64-bit ARM Android and is intended for local testing. Android may ask for permission to install from your browser. The CI-generated debug signing identity may change between preview builds, requiring uninstall/reinstall; use test settings and do not rely on it for durable app data.
+Download the raw `Nightshift-Echo.apk` from the [GitHub Releases](https://github.com/rahulreddipalli/nightshift/releases) Android preview. No ZIP extraction, Flutter SDK or PC is required. This preview targets 64-bit ARM Android 7.0+ (non-root) and is intended for local testing. The package ID is now com.nightshift.echo; it installs independently of both Artemis and the old Echo preview. Pair your PC again inside the new app; existing settings are not imported. Android may ask for permission to install from your browser. The CI-generated debug signing identity may change between preview builds, requiring uninstall/reinstall; use test settings and do not rely on it for durable app data.
 
 GitHub Actions builds Android, Windows and a **web-demo artifact from the same Flutter UI**. Download the artifacts from the latest successful Check run. For local browser testing after bootstrap: `flutter run -d chrome`. The web artifact is a static Flutter build; serve its extracted directory over HTTP (e.g. `python -m http.server 8080`) rather than opening index.html directly.
 
@@ -20,13 +20,13 @@ GitHub Actions builds Android, Windows and a **web-demo artifact from the same F
 
 - Read-only Apollo application discovery, with cached cover art and offline search.
 - One-tap Wake-on-LAN, wait for host, revalidate the game, then launch.
-- Android: Artemis `ShortcutTrampoline` by Apollo app UUID or name.
+- Android: embedded Artemis `ShortcutTrampoline` by Apollo app UUID or name, native pairing and native streaming preferences (including custom resolutions, bitrate, codec, HDR, controller modes and profiles).
 - Windows: Moonlight-compatible `stream HOST APP` command.
 - Locally generated certificate, fingerprint-pinned HTTPS, secret stored using platform secure storage.
 - Local-only Apollo connect/disconnect event API, grace period, reconnect cancellation and conservative input guard.
 - Optional locally configured mode-change commands. Automatic sleep is **off** until hardware validation.
 
-Not yet tested on real Windows/Android hardware. This repository contains source and CI recipes, not prebuilt or signed binaries. Flutter compilation depends on running the included workflow or having a current Flutter SDK. There is no embedded video player, guaranteed dark resume, automatic local display restoration, or built-in RGB integration in this version. The stream handoff may show Artemis/Moonlight's own connection UI or a Windows desktop during a slow game launch. The plan for these is in [Hardware validation](docs/hardware.md).
+Not yet tested on real Windows/Android hardware. The Android engine is built into the release APK, not emulated in Flutter. The original native settings, pairing and connection screens remain recognizably Artemis; a full Echo redesign of these screens is future work. There is no guaranteed dark resume, automatic local display restoration, or built-in RGB integration in this version. The native connection UI or a Windows desktop may appear during slow game launches. The plan for these is in [Hardware validation](docs/hardware.md).
 
 ## Host (Windows 11, RTX 5090)
 
@@ -48,7 +48,7 @@ The setup command prints the URL, bearer access token, SHA-256 certificate finge
 
 Allow TCP 8765 on the Windows firewall **only for your trusted LAN/private subnet**. Do not port-forward it. Internet use would require a private VPN plus a separate Wake-on-LAN relay. Restrict generated key/config files with Windows ACLs to the logged-in user; the setup tool's chmod is not equivalent to NTFS ACL enforcement.
 
-Pair Artemis and the desktop streaming client with Apollo in the normal way first. Apollo manages stream permissions, resolution, HDR, HEVC and game launch. For newly paired clients, enable required launch/input permissions in Apollo.
+Pair Echo Android via Settings > Streaming hosts, and pair the Windows desktop streaming client separately, using Apollo in the normal way. Apollo manages stream permissions, resolution, HDR, HEVC and game launch. For newly paired clients, enable required launch/input permissions in Apollo.
 
 ## Client
 
@@ -64,13 +64,23 @@ flutter run
 The bootstrap produces standard Android and Windows build scaffolding, then installs the native Android bridge. It overwrites generated platform files when rerun; place custom platform additions in the source template rather than generated files. To build:
 
 ```sh
-flutter build apk --debug
 flutter build windows --release
 ```
 
-GitHub Actions is configured to run checks and upload Android ARM64 APK, Windows release directory and web demo artifacts on successful builds. Nothing is signed for store distribution.
+The standalone Flutter Android bootstrap is retained for development of the library UI; it is not the integrated release build. GitHub Actions uses the pinned Artemis source with recursive submodules and builds Echo as a Flutter AAR embedded in that native app. The Android release is signed with an ephemeral test identity, not a store key.
 
-Open Settings and enter the host details. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and set **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** in Artemis/Moonlight itself; Nightshift does not alter those settings. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
+To reproduce the integrated build with Flutter, Java 17, Android SDK platform 36, and NDK 27.0.12077973 installed, from the Nightshift root:
+
+```sh
+git clone --recursive https://github.com/ClassicOldSong/moonlight-android.git artemis-engine
+git -C artemis-engine checkout c5cf27f4dc822db0e863c4691e7a70c74bea977a
+git -C artemis-engine submodule update --init --recursive
+python3 client/embedded/build.py --artemis artemis-engine --module echo_module --output Nightshift-Echo.apk
+```
+
+The build script modifies its provided disposable upstream checkout in place. For the complete corresponding release source archive, extract it and run the same script using `--from-source-archive`, the included `artemis` folder, and a new module directory. Native source is unmodified in the archive; the included script applies all Echo integration changes. See [client/embedded/README.md](client/embedded/README.md).
+
+Open Settings and enter the host details. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and choose **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** if supported by your device and network from Echo Android’s integrated streaming preferences or Moonlight on Windows. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
 
 ## Apollo lifecycle integration
 
@@ -88,6 +98,10 @@ A manual local override can run `python -m nightshift.hook local --config ...` f
 For optional sleep, first verify real events and the grace period in logs; then set `auto_sleep` to `true` in local JSON and restart Nightshift. Any active known streaming client cancels sleep; a new input event during the grace period cancels it. Only run this if all streams are covered by hooks. The host starts in local mode; a restart or unexpected missing hook fails safe (no automatic sleep). A connection storm, missed event, other software, race or an untracked stream can still break assumptions. Keep sleep off until tested.
 
 Run in the logged-in account (Task Scheduler: at logon, run only when user logged on, working directory host). Do not enable Windows automatic login just to make this demo work: that is a separate physical-security tradeoff.
+
+## Licensing
+
+Echo client code is licensed under [GPLv3](client/LICENSE.txt); see [client notices](client/NOTICE.md) and [embedded engine credits](client/embedded/README.md). Origin is a separate program and is not relicensed by this integration.
 
 ## Open source interfaces
 

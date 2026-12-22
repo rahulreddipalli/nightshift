@@ -11,6 +11,21 @@ import 'models.dart';
 bool get supportsLiveHost => Platform.isAndroid || Platform.isWindows;
 bool get isDesktopClient => Platform.isWindows;
 
+Future<bool> hasEmbeddedStreaming() async {
+  if (!Platform.isAndroid) return false;
+  try {
+    return await const MethodChannel('nightshift/stream').invokeMethod<bool>('isEmbedded') ?? false;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
+}
+
+Future<void> manageStreamingHosts() async {
+  await const MethodChannel('nightshift/stream').invokeMethod('manageHosts');
+}
+
 Future<void> openStreamingClient(HostSettings settings) async {
   if (Platform.isAndroid) {
     await const MethodChannel('nightshift/stream').invokeMethod('openClient');

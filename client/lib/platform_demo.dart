@@ -20,3 +20,6 @@ Future<void> wake(HostSettings s) async => throw UnsupportedError('Demo only');
 Future<void> launchStream(HostSettings s, Library lib, Game game) async =>
     throw UnsupportedError('Demo only');
 Future<void> openStreamingClient(HostSettings s) async => throw UnsupportedError('Demo only');
+
+Future<bool> hasEmbeddedStreaming() async => false;
+Future<void> manageStreamingHosts() async => throw UnsupportedError('Demo only');

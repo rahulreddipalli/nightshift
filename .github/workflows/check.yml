@@ -33,14 +33,34 @@ jobs:
         working-directory: client
       - run: flutter test
         working-directory: client
-      - run: flutter build apk --release --target-platform android-arm64
-        working-directory: client
-      - name: Prepare installable APK
-        run: cp client/build/app/outputs/flutter-apk/app-release.apk Nightshift-Echo.apk
+      - name: Fetch pinned Artemis engine and native submodules
+        uses: actions/checkout@v4
+        with:
+          repository: ClassicOldSong/moonlight-android
+          ref: c5cf27f4dc822db0e863c4691e7a70c74bea977a
+          path: artemis-engine
+          submodules: recursive
+          lfs: true
+          persist-credentials: false
+      - name: Install Artemis Android SDK and NDK
+        run: sdkmanager "platforms;android-36" "ndk;27.0.12077973"
+      - name: Package corresponding source
+        run: python3 client/embedded/source_bundle.py --artemis artemis-engine --output Nightshift-Echo-source.tar.gz
+      - name: Build standalone Echo with embedded Artemis
+        run: python3 client/embedded/build.py --artemis artemis-engine --module echo_module --output Nightshift-Echo.apk
+      - name: Verify APK identity and signing
+        run: |
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$BUILD_TOOLS/apksigner" verify --print-certs Nightshift-Echo.apk
+          "$BUILD_TOOLS/aapt" dump badging Nightshift-Echo.apk | tee apk-info.txt
+          grep -F "package: name='com.nightshift.echo'" apk-info.txt
+          grep -F "launchable-activity: name='com.nightshift.gaming.EchoActivity'" apk-info.txt
       - uses: actions/upload-artifact@v4
         with:
           name: echo-android-apk
-          path: Nightshift-Echo.apk
+          path: |
+            Nightshift-Echo.apk
+            Nightshift-Echo-source.tar.gz
       - name: Publish installable Android preview
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
@@ -48,11 +68,11 @@ jobs:
         run: |
           TAG="echo-android-preview-${GITHUB_SHA:0:12}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Nightshift-Echo.apk --clobber
+            gh release upload "$TAG" Nightshift-Echo.apk Nightshift-Echo-source.tar.gz --clobber
           else
-            gh release create "$TAG" Nightshift-Echo.apk --target "$GITHUB_SHA" --prerelease \
+            gh release create "$TAG" Nightshift-Echo.apk Nightshift-Echo-source.tar.gz --target "$GITHUB_SHA" --prerelease \
               --title "Echo Android preview (${GITHUB_SHA:0:8})" \
-              --notes "ARM64 Android preview, signed for local testing using the generated debug signing identity. Download Nightshift-Echo.apk and install it. Open Echo in demo mode to try the UI without Origin. Native stream handoff requires Artemis. A different signing key on future previews may require uninstalling this test build before installing an update."
+              --notes "ARM64 Android preview, signed for local testing using the generated debug signing identity. Download Nightshift-Echo.apk and install it. Open Echo in demo mode to try the UI without Origin. The embedded Artemis engine provides native stream preferences, host pairing and playback without another Android app. Pair your Apollo PC in Echo under Settings > Streaming hosts. Complete corresponding source is provided alongside the APK under GPLv3. A different signing key on future previews may require uninstalling this test build before installing an update."
           fi
         shell: bash
   windows:

@@ -1,7 +1,7 @@
 name: nightshift
 description: Offline-first private game streaming launcher.
 publish_to: none
-version: 0.2.1+3
+version: 0.3.0+4
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
