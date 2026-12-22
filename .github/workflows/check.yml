@@ -42,10 +42,12 @@ jobs:
           submodules: recursive
           lfs: true
           persist-credentials: false
-      - name: Set up Android command-line tools
-        uses: android-actions/setup-android@v3
       - name: Install Artemis Android SDK and NDK
-        run: sdkmanager "platforms;android-36" "ndk;27.0.12077973"
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platforms;android-36" "ndk;27.0.12077973"
       - name: Package corresponding source
         run: python3 client/embedded/source_bundle.py --artemis artemis-engine --output Nightshift-Echo-source.tar.gz
       - name: Build standalone Echo with embedded Artemis
