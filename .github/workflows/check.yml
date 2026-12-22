@@ -76,7 +76,7 @@ jobs:
           else
             gh release create "$TAG" Nightshift-Echo.apk Nightshift-Echo-source.tar.gz --target "$GITHUB_SHA" --prerelease \
               --title "Echo Android preview (${GITHUB_SHA:0:8})" \
-              --notes "ARM64 Android preview, signed for local testing using the generated debug signing identity. Download Nightshift-Echo.apk and install it. Open Echo in demo mode to try the UI without Origin. The embedded Artemis engine provides native stream preferences, host pairing and playback without another Android app. Pair your Apollo PC in Echo under Settings > Streaming hosts. Complete corresponding source is provided alongside the APK under GPLv3. A different signing key on future previews may require uninstalling this test build before installing an update."
+              --notes "ARM64 Android preview, signed for local testing using the generated debug signing identity. Download Nightshift-Echo.apk and install it. Open Echo in demo mode to try the UI without Origin. The embedded Artemis engine provides native stream preferences, host pairing and playback without another Android app. Open Origin to discover and pair your Apollo-compatible PC in Echo, without the companion API. Complete corresponding source is provided alongside the APK under GPLv3. A different signing key on future previews may require uninstalling this test build before installing an update."
           fi
         shell: bash
   windows:

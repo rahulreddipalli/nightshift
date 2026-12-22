@@ -74,6 +74,11 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   int generation = 0, launchStep = 0;
   bool simulatedReady = false;
   bool embeddedStreaming = false;
+  String? selectedOrigin;
+  OriginSnapshot origins = const OriginSnapshot();
+  Timer? discoveryTimer;
+  bool readingOrigins = false, originAction = false;
+  String? originError;
   List<Game> get games => demo ? demoTitles.map((t) => t.game).toList() : library?.games ?? [];
 
   @override
@@ -83,9 +88,6 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     search.addListener(() { if (mounted) setState(() {}); });
     if (supportsLiveHost) {
       unawaited(initialize());
-      unawaited(hasEmbeddedStreaming().then((embedded) {
-        if (mounted) setState(() => embeddedStreaming = embedded);
-      }));
     } else {
       // The browser and unsupported desktop platforms are intentionally demo-only.
       // Do not touch native secure-storage plugins in these environments.
@@ -98,29 +100,47 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     search.dispose();
+    discoveryTimer?.cancel();
+    if (embeddedStreaming) unawaited(stopOriginDiscovery().catchError((Object _) {}));
     generation++;
     super.dispose();
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted && loaded && !busy && !demo) unawaited(sync());
+    if (!mounted || !loaded) return;
+    if (state == AppLifecycleState.resumed) {
+      if (page == EchoPage.origin && embeddedStreaming) unawaited(beginDiscovery());
+      if (!busy && !demo) unawaited(sync());
+    } else {
+      discoveryTimer?.cancel();
+    }
   }
   Future<void> initialize() async {
     try {
+      final embedded = await hasEmbeddedStreaming();
       final s = await storage.settings();
-      final cached = s.configured ? await storage.readCache(s) : null;
+      final uuid = embedded ? await storage.selectedOrigin() : null;
+      final cached = embedded
+          ? (uuid == null ? null : await storage.readOriginCache(uuid))
+          : (s.configured ? await storage.readCache(s) : null);
       final preferences = await storage.readPreferences();
       if (!mounted) return;
       setState(() {
+        embeddedStreaming = embedded;
+        selectedOrigin = uuid;
         settings = s; library = cached; loaded = true;
-        demo = !s.configured || !supportsLiveHost;
+        demo = embedded ? uuid == null : !s.configured || !supportsLiveHost;
         status = demo ? 'Sleeping' : 'Checking connection';
         favourites.addAll(preferences['favourites'] ?? <String>[]);
         recent.addAll(preferences['recent'] ?? <String>[]);
       });
+      if (embeddedStreaming && page == EchoPage.origin) unawaited(beginDiscovery());
       if (!demo) await sync();
     } catch (_) {
-      if (mounted) setState(() { demo = true; loaded = true; status = 'Sleeping'; });
+      if (mounted) {
+        final embedded = await hasEmbeddedStreaming();
+        if (mounted) setState(() { embeddedStreaming = embedded; demo = true; loaded = true; status = 'Sleeping'; });
+      }
     }
   }
   void savePreferences() {
@@ -141,37 +161,61 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   void navigate(EchoPage next) {
     if (busy && launching != null) return;
     setState(() { page = next; search.clear(); });
+    if (embeddedStreaming) {
+      if (next == EchoPage.origin) {
+        unawaited(beginDiscovery());
+      } else {
+        discoveryTimer?.cancel();
+        if (!busy && !originAction) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      }
+    }
   }
   void setDemo(bool value) {
     if (!supportsLiveHost && !value) return;
+    if (embeddedStreaming && !value && selectedOrigin == null) {
+      setState(() { demo = false; status = 'Not connected'; });
+      navigate(EchoPage.origin);
+      return;
+    }
     setState(() {
       generation++; busy = false; demo = value; error = null;
       status = demo ? 'Sleeping' : 'Not connected';
       page = EchoPage.library; search.clear();
     });
-    if (!demo && settings.configured) unawaited(sync());
+    if (!demo && (embeddedStreaming ? selectedOrigin != null : settings.configured)) unawaited(sync());
   }
   Future<void> sync({bool showError = false}) async {
-    if (demo || !settings.configured || busy) return;
+    if (demo || busy || (embeddedStreaming ? selectedOrigin == null : !settings.configured)) return;
+    final uuid = selectedOrigin;
     final s = settings;
     final op = ++generation;
     setState(() { busy = true; status = 'Syncing library'; error = null; });
     try {
-      final raw = await HostApi(s).get('/v1/library');
+      final raw = embeddedStreaming ? await nativeLibrary(uuid!) : await HostApi(s).get('/v1/library');
       final lib = Library.fromJson(raw);
-      await storage.writeCache(s, raw);
+      if (embeddedStreaming) {
+        await storage.writeOriginCache(uuid!, raw);
+      } else {
+        await storage.writeCache(s, raw);
+      }
       if (mounted && op == generation) setState(() { library = lib; status = 'Online'; });
     } catch (_) {
       if (mounted && op == generation) setState(() {
         status = 'Offline or sleeping';
-        if (showError || library == null) error = 'Origin unavailable. Check networking and credentials.';
+        if (showError || library == null) error = embeddedStreaming ? 'Origin unavailable. Check pairing and networking.' : 'Origin unavailable. Check networking and credentials.';
       });
     } finally {
-      if (mounted && op == generation) setState(() => busy = false);
+      if (mounted && op == generation) {
+        setState(() => busy = false);
+        if (embeddedStreaming && page != EchoPage.origin && !originAction) {
+          unawaited(stopOriginDiscovery().catchError((Object _) {}));
+        }
+      }
     }
   }
   Future<void> editSettings() async {
     if (busy || !supportsLiveHost) return;
+    if (embeddedStreaming) { navigate(EchoPage.origin); return; }
     final s = await showDialog<HostSettings>(context: context,
         builder: (_) => SettingsDialog(settings: settings));
     if (s == null || !mounted) return;
@@ -212,13 +256,150 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     try { await openStreamingClient(settings); }
     catch (e) { if (mounted) setState(() => error = 'Could not open streaming client: $e'); }
   }
-  Future<void> manageHosts() async {
-    if (!embeddedStreaming) return;
-    try { await manageStreamingHosts(); }
-    catch (e) { if (mounted) setState(() => error = 'Could not open host pairing: $e'); }
+  Future<void> beginDiscovery() async {
+    if (!embeddedStreaming || page != EchoPage.origin) return;
+    discoveryTimer?.cancel();
+    try {
+      await startOriginDiscovery();
+      if (!mounted || page != EchoPage.origin) return;
+      await refreshOrigins();
+      if (!mounted || page != EchoPage.origin) return;
+      discoveryTimer?.cancel();
+      discoveryTimer = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(refreshOrigins()));
+    } catch (_) {
+      if (mounted) setState(() => originError = 'Could not start LAN discovery.');
+    }
   }
+
+  Future<void> refreshOrigins() async {
+    if (readingOrigins || !embeddedStreaming || page != EchoPage.origin) return;
+    readingOrigins = true;
+    try {
+      final snapshot = await originSnapshot();
+      if (mounted && page == EchoPage.origin) setState(() => origins = snapshot);
+    } catch (_) {
+      if (mounted) setState(() => originError = 'Could not refresh the host list.');
+    } finally { readingOrigins = false; }
+  }
+
+  Future<void> chooseOrigin(OriginHost host) async {
+    if (busy || originAction || (!host.saved && !host.paired)) return;
+    setState(() => originAction = true);
+    try {
+      await storage.saveSelectedOrigin(host.uuid);
+      final cached = await storage.readOriginCache(host.uuid);
+      if (!mounted) return;
+      setState(() {
+        generation++;
+        selectedOrigin = host.uuid; demo = false; library = cached;
+        status = host.online ? 'Checking connection' : 'Offline or sleeping';
+        originError = null; error = null; page = EchoPage.library;
+        discoveryTimer?.cancel();
+      });
+      await sync();
+    } catch (_) {
+      if (mounted) setState(() => originError = 'Could not select this Origin.');
+    } finally {
+      if (mounted) {
+        setState(() => originAction = false);
+        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      }
+    }
+  }
+
+  Future<void> connectOrigin(OriginHost host) async {
+    if (originAction || busy) return;
+    if (host.saved && (host.paired || !host.online)) { await chooseOrigin(host); return; }
+    if (!host.online) return;
+    setState(() { originAction = true; originError = null; });
+    try {
+      final pin = await originPin();
+      if (!mounted) return;
+      final paired = await showDialog<OriginHost>(context: context, barrierDismissible: false,
+        builder: (_) => PairOriginDialog(host: host, pin: pin));
+      if (!mounted) return;
+      await refreshOrigins();
+      if (paired != null && mounted) {
+        setState(() => originAction = false);
+        await chooseOrigin(paired);
+      }
+    } catch (_) {
+      if (mounted) setState(() => originError = 'Could not start pairing.');
+    } finally {
+      if (mounted) {
+        setState(() => originAction = false);
+        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      }
+    }
+  }
+
+  Future<void> manualOrigin() async {
+    if (originAction || busy) return;
+    final address = await showDialog<String>(context: context, builder: (_) => const ManualOriginDialog());
+    if (address == null || !mounted) return;
+    setState(() { originAction = true; originError = null; });
+    try {
+      final host = await addOrigin(address);
+      if (!mounted) return;
+      await refreshOrigins();
+      if (!mounted) return;
+      setState(() => originAction = false);
+      await connectOrigin(host);
+    } catch (_) {
+      if (mounted) setState(() => originError = 'Could not find that PC. Check its address and network.');
+    } finally {
+      if (mounted) {
+        setState(() => originAction = false);
+        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      }
+    }
+  }
+
+  Future<void> wakeFromDirectory(OriginHost host) async {
+    if (originAction || busy) return;
+    setState(() { originAction = true; originError = null; });
+    try {
+      await wakeSavedOrigin(host.uuid);
+      if (mounted) setState(() => originError = 'Wake request sent to ${host.name}. Waiting for it to appear online.');
+    } catch (_) {
+      if (mounted) setState(() => originError = 'Could not send Wake-on-LAN to ${host.name}.');
+    } finally {
+      if (mounted) {
+        setState(() => originAction = false);
+        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      }
+    }
+  }
+
+  Future<void> removeOrigin(OriginHost host) async {
+    if (originAction || busy) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: Text('Forget ${host.name}?'),
+      content: const Text('Removes this PC and its saved pairing from Echo. You can add it again later.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Forget'))]));
+    if (confirmed != true || !mounted) return;
+    setState(() { originAction = true; originError = null; });
+    try {
+      await forgetOrigin(host.uuid);
+      await storage.clearOriginCache(host.uuid);
+      if (selectedOrigin == host.uuid) {
+        await storage.saveSelectedOrigin(null);
+        if (mounted) setState(() { selectedOrigin = null; library = null; demo = true; status = 'Sleeping'; });
+      }
+      await refreshOrigins();
+    } catch (_) {
+      if (mounted) setState(() => originError = 'Could not forget this PC.');
+    } finally {
+      if (mounted) {
+        setState(() => originAction = false);
+        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      }
+    }
+  }
+
   Future<void> play(Game game) async {
-    if (busy || (!demo && (!settings.configured || library == null))) return;
+    if (busy || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured)))) return;
     final mode = demo;
     final s = settings;
     final original = library;
@@ -235,6 +416,17 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         }
         if (!mounted || cancelled) return;
         setState(() { simulatedReady = true; status = 'Online'; recordPlay(game); });
+        return;
+      }
+      // The embedded native launcher resolves the paired PC and wakes it if needed.
+      // No second Origin API, token or certificate is required on Android.
+      if (embeddedStreaming) {
+        if (original == null || original.hostUuid != selectedOrigin) {
+          throw StateError('Select a saved Origin first.');
+        }
+        setState(() => launchStep = 2);
+        await launchStream(s, original, game);
+        if (mounted) setState(() { status = 'Connecting stream'; recordPlay(game); });
         return;
       }
       bool ready = false;
@@ -411,7 +603,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           const SizedBox(height: 14),
           Text(page == EchoPage.favorites ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 9),
-          if (!demo && library == null) FilledButton(onPressed: editSettings, child: const Text('Connect Origin'))
+          if (!demo && library == null) FilledButton(onPressed: () => navigate(EchoPage.origin), child: const Text('Choose Origin'))
           else if (page == EchoPage.favorites) TextButton(onPressed: () => navigate(EchoPage.library), child: const Text('Browse library'))
           else if (search.text.isNotEmpty) TextButton(onPressed: search.clear, child: const Text('Clear search')),
         ]),
@@ -432,7 +624,13 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     ]);
   }
 
-  Widget originBody() => PanelPage(children: [
+  Widget originBody() => embeddedStreaming ? OriginDirectory(
+    snapshot: origins, selected: selectedOrigin, working: originAction || busy,
+    message: originError, onRefresh: beginDiscovery, onAdd: manualOrigin,
+    onSelect: connectOrigin, onWake: wakeFromDirectory, onForget: removeOrigin,
+  ) : legacyOriginBody();
+
+  Widget legacyOriginBody() => PanelPage(children: [
     Text(demo ? 'Demo Origin' : library?.hostName ?? 'Origin', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
     const SizedBox(height: 8),
     Text(demo ? 'Your demo server is simulated. No network commands will be sent.' : 'Your personal gaming PC.', style: const TextStyle(color: secondaryText)),
@@ -456,7 +654,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         FilledButton.icon(onPressed: busy ? null : demo ? () => setState(() => status = status == 'Online' ? 'Sleeping' : 'Online') : settings.configured ? wakeOrigin : editSettings,
             icon: Icon(demo && status == 'Online' ? Icons.bedtime : Icons.power_settings_new),
             label: Text(demo && status == 'Online' ? 'Simulate sleep' : 'Wake Origin')),
-        if (!demo) OutlinedButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Connection')),
+        if (supportsLiveHost) OutlinedButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Connection')),
         if (!demo) OutlinedButton.icon(onPressed: busy ? null : () => sync(showError: true), icon: const Icon(Icons.sync), label: const Text('Sync library')),
       ]),
     ])),
@@ -465,15 +663,11 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   Widget settingsBody() => PanelPage(children: [
     const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
     const SizedBox(height: 22),
-    const Text('ORIGIN', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
+    const Text('GENERAL', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
     const SizedBox(height: 10),
     Panel(child: Column(children: [
-      ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.link, color: accent),
-          title: const Text('Host connection'), subtitle: Text(settings.configured ? 'Origin configured' : 'Connect to your gaming PC'),
-          trailing: const Icon(Icons.chevron_right), onTap: supportsLiveHost ? editSettings : null),
-      const Divider(),
       SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Demo mode'),
-          subtitle: Text(supportsLiveHost ? 'Explore Echo without waking your PC' : 'Browser preview only'), value: demo,
+          subtitle: Text(supportsLiveHost ? 'Use the sample game library' : 'Browser preview only'), value: demo,
           onChanged: supportsLiveHost && !busy ? setDemo : null),
     ])),
     const SizedBox(height: 24),
@@ -483,21 +677,15 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
           title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Video, performance, audio and input settings' : 'Available when connected'),
           trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
-      if (embeddedStreaming) ...[
-        const Divider(),
-        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.devices, color: accent),
-            title: const Text('Streaming hosts'), subtitle: const Text('Discover, pair and manage your real Apollo PCs'),
-            trailing: const Icon(Icons.chevron_right), onTap: manageHosts),
-      ],
       const Divider(),
       Padding(padding: const EdgeInsets.symmetric(vertical: 9),
         child: Text(embeddedStreaming
-            ? 'Powered by the integrated Artemis streaming engine. Changes apply to streams launched from Echo. Pair your PC once in Streaming hosts.'
+            ? 'Preferences apply to streams launched from Echo.'
             : 'Echo uses your paired streaming client. Configure streaming quality and input there.',
             style: const TextStyle(color: secondaryText, height: 1.5))),
     ])),
     const SizedBox(height: 24),
-    const Text('Nightshift Echo  ·  0.4.0', style: TextStyle(color: secondaryText)),
+    const Text('Nightshift Echo  ·  0.5.0', style: TextStyle(color: secondaryText)),
   ]);
 
   Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [
@@ -738,4 +926,163 @@ class _SettingsDialogState extends State<SettingsDialog> {
         FilledButton(onPressed: save, child: const Text('Save and sync'))],
     );
   }
+}
+
+class OriginDirectory extends StatelessWidget {
+  final OriginSnapshot snapshot;
+  final String? selected, message;
+  final bool working;
+  final VoidCallback onRefresh, onAdd;
+  final ValueChanged<OriginHost> onSelect, onWake, onForget;
+  const OriginDirectory({super.key, required this.snapshot, required this.selected,
+    required this.working, required this.message, required this.onRefresh, required this.onAdd,
+    required this.onSelect, required this.onWake, required this.onForget});
+
+  Widget hostCard(OriginHost host) {
+    final active = host.uuid == selected;
+    final connected = host.online && host.paired;
+    return Padding(padding: const EdgeInsets.only(bottom: 12), child: Panel(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(width: 48, height: 48, decoration: BoxDecoration(
+            color: raised, borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.dns_outlined, color: accent, size: 26)),
+          const SizedBox(width: 13),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(host.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+            if (host.address.isNotEmpty)
+              Text(host.address, style: const TextStyle(color: secondaryText)),
+          ])),
+          if (host.saved) PopupMenuButton<String>(
+            tooltip: 'Manage ${host.name}', enabled: !working,
+            onSelected: (value) { if (value == 'forget') onForget(host); },
+            itemBuilder: (_) => const [PopupMenuItem(value: 'forget', child: Text('Forget PC'))],
+          ) else const Icon(Icons.wifi, color: accent),
+        ]),
+        const SizedBox(height: 14),
+        Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Icon(connected ? Icons.circle : Icons.circle_outlined, size: 12,
+            color: connected ? green : secondaryText),
+          Text(host.connectionLabel, style: TextStyle(color: connected ? green : secondaryText)),
+          if (active) const Text('Selected', style: TextStyle(color: accent, fontWeight: FontWeight.w600)),
+        ]),
+        const SizedBox(height: 14),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton.icon(
+            onPressed: working || (!host.saved && !host.online) ? null : () => onSelect(host),
+            icon: Icon(host.saved && (host.paired || !host.online) ? Icons.grid_view_rounded : Icons.link),
+            label: Text(host.saved && (host.paired || !host.online) ? 'Open library' : 'Pair')),
+          if (host.saved && !host.online && host.canWake)
+            OutlinedButton.icon(onPressed: working ? null : () => onWake(host),
+              icon: const Icon(Icons.power_settings_new), label: const Text('Wake')),
+        ]),
+      ],
+    )));
+  }
+
+  @override
+  Widget build(BuildContext context) => PanelPage(children: [
+    Row(children: [
+      const Expanded(child: Text('Origins', style: TextStyle(fontWeight: FontWeight.w800,
+          fontSize: 34, letterSpacing: -1.4))),
+      IconButton(onPressed: working ? null : onRefresh, tooltip: 'Refresh discovery', icon: const Icon(Icons.refresh)),
+      IconButton(onPressed: working ? null : onAdd, tooltip: 'Add PC manually', icon: const Icon(Icons.add)),
+    ]),
+    const SizedBox(height: 6),
+    const Text('Your gaming PCs, in one place.', style: TextStyle(color: secondaryText)),
+    if (message != null) ...[const SizedBox(height: 14), Text(message!, style: const TextStyle(color: accent))],
+    const SizedBox(height: 28),
+    const Text('Saved origins', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
+    const SizedBox(height: 12),
+    if (snapshot.saved.isEmpty) const Panel(child: Text('No saved PCs yet. Pair a PC from the list below.',
+      style: TextStyle(color: secondaryText)))
+    else ...snapshot.saved.map(hostCard),
+    const SizedBox(height: 28),
+    Row(children: [
+      const Expanded(child: Text('Discovered origins', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700))),
+      if (snapshot.scanning || (!snapshot.ready && snapshot.error == null)) const SizedBox(width: 18, height: 18,
+        child: CircularProgressIndicator(strokeWidth: 2)),
+    ]),
+    const SizedBox(height: 8),
+    Text(snapshot.error ?? (snapshot.scanning ? 'Searching your local network' : snapshot.ready ? 'Discovery paused' : 'Starting discovery…'),
+      style: const TextStyle(color: secondaryText)),
+    const SizedBox(height: 12),
+    if (snapshot.discovered.isEmpty) Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('No new PCs found', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 7),
+      const Text('Make sure your PC is awake and running Origin or Apollo on the same network.',
+        style: TextStyle(color: secondaryText)),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(onPressed: working ? null : onAdd,
+        icon: const Icon(Icons.add), label: const Text('Add by address')),
+    ])) else ...snapshot.discovered.map(hostCard),
+  ]);
+}
+
+class ManualOriginDialog extends StatefulWidget {
+  const ManualOriginDialog({super.key});
+  @override State<ManualOriginDialog> createState() => _ManualOriginDialogState();
+}
+class _ManualOriginDialogState extends State<ManualOriginDialog> {
+  final input = TextEditingController();
+  String? error;
+  @override void dispose() { input.dispose(); super.dispose(); }
+  void submit() {
+    try { parseOriginAddress(input.text); Navigator.pop(context, input.text.trim()); }
+    catch (_) { setState(() => error = 'Enter a valid host name or IP with optional port.'); }
+  }
+  @override Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Add Origin'),
+    content: TextField(controller: input, autofocus: true, autocorrect: false,
+      decoration: InputDecoration(labelText: 'IP address or host name', hintText: '192.168.1.50', errorText: error),
+      onSubmitted: (_) => submit()),
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: submit, child: const Text('Find PC'))],
+  );
+}
+
+class PairOriginDialog extends StatefulWidget {
+  final OriginHost host;
+  final String pin;
+  const PairOriginDialog({super.key, required this.host, required this.pin});
+  @override State<PairOriginDialog> createState() => _PairOriginDialogState();
+}
+class _PairOriginDialogState extends State<PairOriginDialog> {
+  String? error;
+  bool waiting = true, cancelling = false;
+  @override void initState() {
+    super.initState();
+    unawaited(attempt());
+  }
+  Future<void> attempt() async {
+    try {
+      final host = await pairOrigin(widget.host.uuid, widget.pin);
+      if (mounted) Navigator.pop(context, host);
+    } catch (_) {
+      if (mounted) setState(() { waiting = false; error = cancelling ? 'Pairing cancelled.' : 'Pairing was not completed. Check the PIN on your PC and try again.'; });
+    }
+  }
+  Future<void> cancel() async {
+    if (!waiting) { Navigator.pop(context); return; }
+    setState(() => cancelling = true);
+    try { await cancelOriginPair(); } catch (_) {}
+  }
+  @override Widget build(BuildContext context) => PopScope(
+    canPop: !waiting,
+    child: AlertDialog(
+      title: Text('Pair ${widget.host.name}'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Enter this PIN on your PC in Origin or Apollo.'),
+        const SizedBox(height: 16),
+        Text(widget.pin, style: const TextStyle(fontSize: 40, letterSpacing: 9, fontWeight: FontWeight.w800, color: accent)),
+        const SizedBox(height: 18),
+        if (waiting) ...[
+          const CircularProgressIndicator(),
+          const SizedBox(height: 10),
+          Text(cancelling ? 'Cancelling…' : 'Waiting for pairing confirmation'),
+        ] else Text(error ?? 'Pairing was not completed.', style: const TextStyle(color: secondaryText)),
+      ]),
+      actions: [TextButton(onPressed: cancelling && waiting ? null : cancel, child: Text(waiting ? 'Cancel' : 'Close'))],
+    ));
 }

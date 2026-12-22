@@ -21,4 +21,27 @@ void main() {
   test('Refuse unencrypted API', () {
     expect(() => const HostSettings(url:'http://pc.local', token:'x').validate(), throwsFormatException);
   });
+  test('Saved Origins remain visible offline; only online unsaved PCs are discovered', () {
+    final snapshot = OriginSnapshot.fromJson({'ready':true, 'scanning':true, 'hosts':[
+      {'uuid':'saved','name':'Sleeping PC','address':'192.168.1.50','state':'offline','saved':true,'paired':false,'canWake':true},
+      {'uuid':'new','name':'New PC','address':'192.168.1.51','state':'online','saved':false,'paired':false},
+      {'uuid':'stale','name':'Old discovery','address':'192.168.1.52','state':'offline','saved':false,'paired':false},
+    ]});
+    expect(snapshot.saved.single.uuid, 'saved');
+    expect(snapshot.saved.single.connectionLabel, 'Offline');
+    expect(snapshot.discovered.single.uuid, 'new');
+    expect(snapshot.discovered.single.connectionLabel, 'Available to pair');
+  });
+  test('Manual address accepts host and custom port, rejects unexpected URI components', () {
+    expect(parseOriginAddress('192.168.1.50').port, 47989);
+    expect(parseOriginAddress('pc.local:48000').host, 'pc.local');
+    expect(parseOriginAddress('pc.local:48000').port, 48000);
+    expect(() => parseOriginAddress('pc.local/path'), throwsFormatException);
+    expect(() => parseOriginAddress('evil@pc.local'), throwsFormatException);
+  });
+  test('Native games preserve numeric IDs and HDR', () {
+    final g = Game.fromJson({'id':'pc:1','name':'Game','app_uuid':null,'app_id':1,'hdr':true});
+    expect(g.nativeId, 1);
+    expect(g.hdr, true);
+  });
 }

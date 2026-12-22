@@ -5,10 +5,12 @@ import 'package:crypto/crypto.dart';
 class Game {
   final String id, name;
   final String? uuid, cover;
-  const Game(this.id, this.name, this.uuid, this.cover);
+  final int? nativeId;
+  final bool hdr;
+  const Game(this.id, this.name, this.uuid, this.cover, {this.nativeId, this.hdr = false});
   factory Game.fromJson(Map<String, dynamic> j) =>
       Game(j['id'] as String, j['name'] as String, j['app_uuid'] as String?,
-          j['cover'] as String?);
+          j['cover'] as String?, nativeId: j['app_id'] as int?, hdr: j['hdr'] == true);
   Uint8List? get art {
     try {
       return cover == null ? null : base64Decode(cover!);
@@ -89,4 +91,42 @@ bool validIPv4(String input) {
     final n = int.tryParse(p);
     return RegExp(r'^[0-9]{1,3}$').hasMatch(p) && n != null && n >= 0 && n <= 255;
   });
+}
+
+
+class OriginHost {
+  final String uuid, name, address, state;
+  final bool saved, paired, canWake;
+  const OriginHost({required this.uuid, required this.name, required this.address,
+    required this.state, required this.saved, required this.paired, required this.canWake});
+  factory OriginHost.fromJson(Map<String, dynamic> j) => OriginHost(
+    uuid: j['uuid'] as String, name: j['name'] as String,
+    address: j['address'] as String? ?? '', state: j['state'] as String? ?? 'unknown',
+    saved: j['saved'] == true, paired: j['paired'] == true, canWake: j['canWake'] == true);
+  bool get online => state == 'online';
+  String get connectionLabel => online ? (paired ? 'Connected' : 'Available to pair')
+    : state == 'offline' ? 'Offline' : 'Checking connection';
+}
+
+class OriginSnapshot {
+  final List<OriginHost> hosts;
+  final bool ready, scanning;
+  final String? error;
+  const OriginSnapshot({this.hosts = const [], this.ready = false, this.scanning = false, this.error});
+  factory OriginSnapshot.fromJson(Map<String,dynamic> j) => OriginSnapshot(
+    hosts: (j['hosts'] as List).map((h) => OriginHost.fromJson(Map<String,dynamic>.from(h as Map))).toList(),
+    ready: j['ready'] == true, scanning: j['scanning'] == true, error: j['error'] as String?);
+  List<OriginHost> get saved => hosts.where((h) => h.saved).toList()..sort((a,b) => a.name.compareTo(b.name));
+  List<OriginHost> get discovered => hosts.where((h) => !h.saved && h.online).toList()..sort((a,b) => a.name.compareTo(b.name));
+}
+
+({String host, int port}) parseOriginAddress(String input) {
+  final s = input.trim();
+  final uri = Uri.tryParse('http://$s');
+  if (uri == null || uri.host.isEmpty || uri.userInfo.isNotEmpty ||
+      uri.hasQuery || uri.hasFragment || uri.path.isNotEmpty ||
+      uri.port < 1 || uri.port > 65535 || s.contains(RegExp(r'\s'))) {
+    throw const FormatException('Enter a host name or IP, optionally with :port.');
+  }
+  return (host: uri.host, port: uri.hasPort ? uri.port : 47989);
 }

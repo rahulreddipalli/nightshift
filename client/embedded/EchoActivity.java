@@ -2,7 +2,7 @@ package com.nightshift.gaming;
 
 import android.content.Intent;
 import androidx.annotation.NonNull;
-import com.limelight.PcView;
+import com.limelight.Game;
 import com.limelight.ShortcutTrampoline;
 import com.limelight.preferences.StreamSettings;
 import io.flutter.embedding.android.FlutterActivity;
@@ -12,23 +12,35 @@ import io.flutter.plugin.common.MethodChannel;
 /** Echo's Flutter library and the native Artemis activities live in one application. */
 public class EchoActivity extends FlutterActivity {
     private static final String CHANNEL = "nightshift/stream";
+    private EchoHostBridge origins;
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (origins != null) origins.resume();
+    }
+    @Override protected void onPause() {
+        if (origins != null) origins.pause();
+        super.onPause();
+    }
+    @Override protected void onDestroy() {
+        if (origins != null) origins.close();
+        super.onDestroy();
+    }
 
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine engine) {
         super.configureFlutterEngine(engine);
+        origins = new EchoHostBridge(this);
         new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL)
             .setMethodCallHandler((call, result) -> {
                 try {
+                    if (origins.handle(call, result)) return;
                     switch (call.method) {
                         case "isEmbedded":
                             result.success(true);
                             return;
                         case "openClient":
                             startActivity(new Intent(this, StreamSettings.class));
-                            result.success(null);
-                            return;
-                        case "manageHosts":
-                            startActivity(new Intent(this, PcView.class));
                             result.success(null);
                             return;
                         case "launch":
@@ -48,6 +60,13 @@ public class EchoActivity extends FlutterActivity {
                                 intent.putExtra("UUID", hostUuid);
                             if (gameUuid != null && !gameUuid.trim().isEmpty())
                                 intent.putExtra("AppUUID", gameUuid);
+                            Integer gameId = call.argument("gameId");
+                            if (gameId != null && gameId > 0)
+                                intent.putExtra(Game.EXTRA_APP_ID, String.valueOf(gameId));
+                            Boolean hdr = call.argument("hdr");
+                            if (hdr != null) intent.putExtra(Game.EXTRA_APP_HDR, hdr);
+                            // Release the discovery poller before ShortcutTrampoline takes over.
+                            origins.releaseForStream();
                             startActivity(intent);
                             result.success(null);
                             return;

@@ -14,6 +14,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 from settings_integration import patch_settings
+from host_integration import patch_hosts
 
 CLIENT = pathlib.Path(__file__).resolve().parents[1]
 ARTEMIS_REVISION = "c5cf27f4dc822db0e863c4691e7a70c74bea977a"
@@ -78,8 +79,8 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     app_gradle = artemis / "app/build.gradle"
     build = app_gradle.read_text()
     build = replace_once(build, "minSdk 21", "minSdk 24")
-    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.4.0"')
-    build = replace_once(build, "versionCode = 57", "versionCode = 5")
+    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.5.0"')
+    build = replace_once(build, "versionCode = 57", "versionCode = 6")
     # Separate package from upstream Artemis and the old Echo handoff preview.
     build = replace_once(build, 'applicationId "com.limelight"', 'applicationId "com.nightshift.echo"')
     build = replace_once(build, 'applicationId "com.limelight.root"', 'applicationId "com.nightshift.echo.root"')
@@ -158,6 +159,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
         <item name="android:colorAccent">#A4B9FF</item>''')
     styles.write_text(text)
     patch_settings(artemis)
+    patch_hosts(artemis)
 
 
 def main() -> None:

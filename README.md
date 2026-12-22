@@ -4,11 +4,11 @@
 
 A personal cloud gaming launcher for Android and Windows. Nightshift is a distinct library UI for Apollo-powered personal cloud gaming. Echo Android embeds the open-source Artemis streaming engine; Echo Windows uses a compatible installed Moonlight desktop client.
 
-## Echo 0.4 — organised integrated Android streaming
+## Echo 0.5 — unified Android Origin directory
 
 **Origin** is the Python host; **Echo** is the Android/Windows client. The streaming stack remains Apollo/Artemis (or compatible Moonlight desktop).
 
-Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo library actions never send network commands. Native builds can connect via Settings; the browser build is deliberately demo-only. On Android, Settings > Streaming preferences opens the integrated settings hub even without Origin configured. Eight categories each have a dedicated basic page and a separate Advanced settings page; toolbar and system Back return to basic, then the hub. All original native settings remain available where supported by the device. Settings > Streaming hosts explicitly opens real PC discovery/pairing. Native Artemis settings and playback share one app, database and preference store.
+Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo library actions never send network commands. On Android, the Origin page automatically discovers LAN PCs and lists previously paired PCs even when offline. Playable game lists are retrieved using the existing native paired client credentials and cached per PC; no external companion API is needed for this path. The browser build is deliberately demo-only. On Android, Settings > Streaming preferences opens the integrated settings hub even without Origin configured. Eight categories each have a dedicated basic page and a separate Advanced settings page; toolbar and system Back return to basic, then the hub. All original native settings remain available where supported by the device. Choose a discovered PC on the Origin page, enter Echo’s PIN on your PC, and select its library. Forget removes the local entry and pin; revoke host permissions in Apollo separately if required. Settings contains preferences only. Native Artemis settings and playback share one app, database and preference store.
 
 ### Android installation
 
@@ -30,6 +30,8 @@ Not yet tested on real Windows/Android hardware. The Android engine is built int
 
 ## Host (Windows 11, RTX 5090)
 
+The current Python Origin companion is a prototype, not yet an Apollo fork. Android 0.5 uses direct Apollo-compatible discovery, pairing, library requests and playback. The companion API remains available for the Windows prototype and future integrated host automation.
+
 Prerequisites: Apollo already installed; applications published in its UI; Python 3.12; Windows user logged in; Ethernet with S3 Wake-on-LAN configured. Use a static DHCP reservation for the host.
 
 From PowerShell:
@@ -48,7 +50,7 @@ The setup command prints the URL, bearer access token, SHA-256 certificate finge
 
 Allow TCP 8765 on the Windows firewall **only for your trusted LAN/private subnet**. Do not port-forward it. Internet use would require a private VPN plus a separate Wake-on-LAN relay. Restrict generated key/config files with Windows ACLs to the logged-in user; the setup tool's chmod is not equivalent to NTFS ACL enforcement.
 
-Pair Echo Android via Settings > Streaming hosts, and pair the Windows desktop streaming client separately, using Apollo in the normal way. Apollo manages stream permissions, resolution, HDR, HEVC and game launch. For newly paired clients, enable required launch/input permissions in Apollo.
+Pair Echo Android from the Origin page, and pair the Windows desktop streaming client separately, using Apollo in the normal way. Apollo manages stream permissions, resolution, HDR, HEVC and game launch. For newly paired clients, enable required launch/input permissions in Apollo.
 
 ## Client
 
@@ -80,7 +82,7 @@ python3 client/embedded/build.py --artemis artemis-engine --module echo_module -
 
 The build script modifies its provided disposable upstream checkout in place. For the complete corresponding release source archive, extract it and run the same script using `--from-source-archive`, the included `artemis` folder, and a new module directory. Native source is unmodified in the archive; the included script applies all Echo integration changes. See [client/embedded/README.md](client/embedded/README.md).
 
-Open Settings and enter the host details. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and choose **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** if supported by your device and network from Echo Android’s integrated streaming preferences or Moonlight on Windows. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
+On Windows, open Origin and enter the companion host details. On Android, select or pair a PC from the Origin directory instead. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and choose **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** if supported by your device and network from Echo Android’s integrated streaming preferences or Moonlight on Windows. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
 
 ## Apollo lifecycle integration
 

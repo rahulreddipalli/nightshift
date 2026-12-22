@@ -22,9 +22,24 @@ Future<bool> hasEmbeddedStreaming() async {
   }
 }
 
-Future<void> manageStreamingHosts() async {
-  await const MethodChannel('nightshift/stream').invokeMethod('manageHosts');
+const _originChannel = MethodChannel('nightshift/stream');
+Future<void> startOriginDiscovery() => _originChannel.invokeMethod<void>('originStart');
+Future<void> stopOriginDiscovery() => _originChannel.invokeMethod<void>('originStop');
+Future<OriginSnapshot> originSnapshot() async => OriginSnapshot.fromJson(
+    Map<String,dynamic>.from((await _originChannel.invokeMethod<Map>('originSnapshot'))!));
+Future<String> originPin() async => (await _originChannel.invokeMethod<String>('originPin'))!;
+Future<OriginHost> pairOrigin(String uuid, String pin) async => OriginHost.fromJson(
+    Map<String,dynamic>.from((await _originChannel.invokeMethod<Map>('originPair', {'uuid': uuid, 'pin': pin}))!));
+Future<void> cancelOriginPair() => _originChannel.invokeMethod<void>('originCancelPair');
+Future<OriginHost> addOrigin(String address) async {
+  final a = parseOriginAddress(address);
+  return OriginHost.fromJson(Map<String,dynamic>.from((await _originChannel.invokeMethod<Map>(
+      'originAdd', {'address': a.host, 'port': a.port}))!));
 }
+Future<void> wakeSavedOrigin(String uuid) => _originChannel.invokeMethod<void>('originWake', {'uuid': uuid});
+Future<void> forgetOrigin(String uuid) => _originChannel.invokeMethod<void>('originForget', {'uuid': uuid});
+Future<Map<String,dynamic>> nativeLibrary(String uuid) async => Map<String,dynamic>.from(
+    (await _originChannel.invokeMethod<Map>('originLibrary', {'uuid': uuid}))!);
 
 Future<void> openStreamingClient(HostSettings settings) async {
   if (Platform.isAndroid) {
@@ -73,6 +88,35 @@ class Storage {
   }
   Future<void> saveSettings(HostSettings s) =>
       _secure.write(key: 'host-v1', value: jsonEncode(s.toJson()));
+  Future<String?> selectedOrigin() => _secure.read(key: 'selected-origin-v1');
+  Future<void> saveSelectedOrigin(String? uuid) => uuid == null
+      ? _secure.delete(key: 'selected-origin-v1')
+      : _secure.write(key: 'selected-origin-v1', value: uuid);
+  Future<File> _originCache(String uuid) async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    final key = sha256.convert(utf8.encode(uuid)).toString();
+    return File('${dir.path}/origin-$key.json');
+  }
+  Future<Library?> readOriginCache(String uuid) async {
+    try {
+      final file = await _originCache(uuid);
+      final lib = Library.fromJson(Map<String,dynamic>.from(jsonDecode(await file.readAsString()) as Map));
+      return lib.hostUuid == uuid ? lib : null;
+    } catch (_) { return null; }
+  }
+  Future<void> writeOriginCache(String uuid, Map<String,dynamic> data) async {
+    if (data['host_uuid'] != uuid) throw const FormatException('Host identity changed.');
+    final file = await _originCache(uuid);
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(jsonEncode(data), flush: true);
+    await temp.rename(file.path);
+  }
+  Future<void> clearOriginCache(String uuid) async {
+    final file = await _originCache(uuid);
+    if (await file.exists()) await file.delete();
+  }
+
   Future<File> _cache(HostSettings s) async {
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);
@@ -132,7 +176,7 @@ Future<void> launchStream(HostSettings s, Library lib, Game game) async {
   if (Platform.isAndroid) {
     await const MethodChannel('nightshift/stream').invokeMethod('launch', {
       'hostName': lib.hostName, 'hostUuid': lib.hostUuid,
-      'gameName': game.name, 'gameUuid': game.uuid,
+      'gameName': game.name, 'gameUuid': game.uuid, 'gameId': game.nativeId, 'hdr': game.hdr,
     });
     return;
   }

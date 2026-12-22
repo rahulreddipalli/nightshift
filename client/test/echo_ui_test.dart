@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:nightshift/main.dart';
+import 'package:nightshift/models.dart';
 
 void main() {
   testWidgets('Echo supports offline testing without Origin', (tester) async {
@@ -19,5 +20,28 @@ void main() {
     await tester.pump();
     expect(find.text('Glass Sea'), findsOneWidget);
     expect(find.text('Afterlight'), findsNothing);
+  });
+  testWidgets('Origin directory groups saved and discovered PCs with distinct actions', (tester) async {
+    final snapshot = OriginSnapshot(hosts: const [
+      OriginHost(uuid: 'a', name: 'Saved PC', address: '192.168.1.5', state: 'offline',
+        saved: true, paired: false, canWake: true),
+      OriginHost(uuid: 'b', name: 'New PC', address: '192.168.1.6', state: 'online',
+        saved: false, paired: false, canWake: false),
+    ], ready: true);
+    String? tapped;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: OriginDirectory(
+      snapshot: snapshot, selected: 'a', working: false, message: null,
+      onRefresh: () {}, onAdd: () {}, onSelect: (h) => tapped = h.uuid,
+      onWake: (_) {}, onForget: (_) {},
+    ))));
+    expect(find.text('Saved origins'), findsOneWidget);
+    expect(find.text('Saved PC'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
+    await tester.ensureVisible(find.text('Pair'));
+    await tester.pumpAndSettle();
+    expect(find.text('Discovered origins'), findsOneWidget);
+    expect(find.text('New PC'), findsOneWidget);
+    await tester.tap(find.text('Pair'));
+    expect(tapped, 'b');
   });
 }

@@ -24,10 +24,9 @@ provided by the pinned upstream code. No separate Artemis install is needed.
 
 1. Install Nightshift-Echo.apk. Open Settings > Streaming preferences; change
    resolution/bitrate/codec then return and reopen to confirm persistence.
-2. Enter Settings > Streaming hosts; discover Apollo or add its IP, then pair
+2. Enter the Origin page; discover Apollo or add its IP, then pair
    via the PIN in the Apollo web UI. Check Apollo permissions.
-3. Test an app from the native app grid first; then configure Origin and launch
-   the same app from Echo's library. Check that native stream settings are used.
+3. Test an app from the native app grid first; then open the selected Origin library and launch the same app. Check that native stream settings are used.
 4. Test gamepad, touch/mouse modes, HDR, codec selection, fold/unfold, external
    display/profiles and return-to-library behavior on actual devices.
 
@@ -46,3 +45,17 @@ settings activity preserves its route when reloaded and uses Android Back or the
 toolbar Back button for advanced -> basic -> hub -> Echo. The build verifies
 complete, non-duplicate routing and tests the navigation parent contract before
 compilation. The separate per-profile editor retains its upstream UI.
+
+
+## Origin directory (0.5)
+
+Echo binds to Artemis's ComputerManagerService. When the Origin page opens, saved
+paired hosts appear above continuously refreshed mDNS discoveries. Manual address
+addition, PIN pairing, local forgetting and explicit Wake-on-LAN use the existing
+native protocol and database. Pairing certificates are persisted immediately and
+the PIN wait is cancellable and bounded. Echo releases its polling binding before
+the native game launcher takes control. The selected host's app list is fetched
+through the pinned native HTTPS connection and cached separately by host UUID.
+This path does not require the Python companion or a separate host login. Cover
+art for direct native libraries is not yet fetched. Windows uses the legacy
+companion API and external desktop client.

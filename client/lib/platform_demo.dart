@@ -4,6 +4,12 @@ bool get supportsLiveHost => false;
 bool get isDesktopClient => false;
 
 class Storage {
+  Future<String?> selectedOrigin() async => null;
+  Future<void> saveSelectedOrigin(String? uuid) async {}
+  Future<Library?> readOriginCache(String uuid) async => null;
+  Future<void> writeOriginCache(String uuid, Map<String,dynamic> data) async {}
+  Future<void> clearOriginCache(String uuid) async {}
+
   Future<Map<String,List<String>>> readPreferences() async => {};
   Future<void> savePreferences(Map<String,List<String>> prefs) async {}
   Future<HostSettings> settings() async => const HostSettings();
@@ -22,4 +28,13 @@ Future<void> launchStream(HostSettings s, Library lib, Game game) async =>
 Future<void> openStreamingClient(HostSettings s) async => throw UnsupportedError('Demo only');
 
 Future<bool> hasEmbeddedStreaming() async => false;
-Future<void> manageStreamingHosts() async => throw UnsupportedError('Demo only');
+Future<void> startOriginDiscovery() async {}
+Future<void> stopOriginDiscovery() async {}
+Future<OriginSnapshot> originSnapshot() async => const OriginSnapshot();
+Future<String> originPin() async => throw UnsupportedError('Demo only');
+Future<OriginHost> pairOrigin(String uuid, String pin) async => throw UnsupportedError('Demo only');
+Future<void> cancelOriginPair() async {}
+Future<OriginHost> addOrigin(String address) async => throw UnsupportedError('Demo only');
+Future<void> wakeSavedOrigin(String uuid) async => throw UnsupportedError('Demo only');
+Future<void> forgetOrigin(String uuid) async => throw UnsupportedError('Demo only');
+Future<Map<String,dynamic>> nativeLibrary(String uuid) async => throw UnsupportedError('Demo only');
