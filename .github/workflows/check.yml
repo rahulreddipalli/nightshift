@@ -16,6 +16,8 @@ jobs:
         working-directory: host
   android:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -31,12 +33,28 @@ jobs:
         working-directory: client
       - run: flutter test
         working-directory: client
-      - run: flutter build apk --debug
+      - run: flutter build apk --release --target-platform android-arm64
         working-directory: client
+      - name: Prepare installable APK
+        run: cp client/build/app/outputs/flutter-apk/app-release.apk Nightshift-Echo.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: echo-android-debug
-          path: client/build/app/outputs/flutter-apk/app-debug.apk
+          name: echo-android-apk
+          path: Nightshift-Echo.apk
+      - name: Publish installable Android preview
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="echo-android-preview-${GITHUB_SHA:0:12}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Nightshift-Echo.apk --clobber
+          else
+            gh release create "$TAG" Nightshift-Echo.apk --target "$GITHUB_SHA" --prerelease \
+              --title "Echo Android preview (${GITHUB_SHA:0:8})" \
+              --notes "ARM64 Android preview, signed for local testing using the generated debug signing identity. Download Nightshift-Echo.apk and install it. Open Echo in demo mode to try the UI without Origin. Native stream handoff requires Artemis. A different signing key on future previews may require uninstalling this test build before installing an update."
+          fi
+        shell: bash
   windows:
     runs-on: windows-latest
     steps:

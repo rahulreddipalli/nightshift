@@ -80,7 +80,15 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     search.addListener(() { if (mounted) setState(() {}); });
-    unawaited(initialize());
+    if (supportsLiveHost) {
+      unawaited(initialize());
+    } else {
+      // The browser and unsupported desktop platforms are intentionally demo-only.
+      // Do not touch native secure-storage plugins in these environments.
+      loaded = true;
+      demo = true;
+      status = 'Sleeping';
+    }
   }
   @override
   void dispose() {
@@ -471,7 +479,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         child: Text('Echo uses your paired Artemis or Moonlight client. Configure streaming quality and input there.', style: TextStyle(color: secondaryText, height: 1.5))),
     ])),
     const SizedBox(height: 24),
-    const Text('Nightshift Echo  ·  0.2', style: TextStyle(color: secondaryText)),
+    const Text('Nightshift Echo  ·  0.2.1', style: TextStyle(color: secondaryText)),
   ]);
 
   Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [

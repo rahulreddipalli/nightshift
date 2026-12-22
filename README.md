@@ -10,6 +10,10 @@ A personal cloud gaming launcher for Android and Windows. Nightshift is a distin
 
 Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Demo mode never sends a network packet or invokes a streaming client. Native builds can connect via Settings; the browser build is deliberately demo-only. Stream quality, pairing, controller settings and video playback remain in the installed streaming client, accessible from Echo settings on a live host setup.
 
+### Android installation
+
+Download the raw `Nightshift-Echo.apk` from the [GitHub Releases](https://github.com/rahulreddipalli/nightshift/releases) Android preview. No ZIP extraction, Flutter SDK or PC is required. This preview targets 64-bit ARM Android and is intended for local testing. Android may ask for permission to install from your browser. The CI-generated debug signing identity may change between preview builds, requiring uninstall/reinstall; use test settings and do not rely on it for durable app data.
+
 GitHub Actions builds Android, Windows and a **web-demo artifact from the same Flutter UI**. Download the artifacts from the latest successful Check run. For local browser testing after bootstrap: `flutter run -d chrome`. The web artifact is a static Flutter build; serve its extracted directory over HTTP (e.g. `python -m http.server 8080`) rather than opening index.html directly.
 
 ## Implemented host features
@@ -64,7 +68,7 @@ flutter build apk --debug
 flutter build windows --release
 ```
 
-GitHub Actions is configured to run checks and upload Android debug APK, Windows release directory and web demo artifacts on successful builds. Nothing is signed for store distribution.
+GitHub Actions is configured to run checks and upload Android ARM64 APK, Windows release directory and web demo artifacts on successful builds. Nothing is signed for store distribution.
 
 Open Settings and enter the host details. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and set **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** in Artemis/Moonlight itself; Nightshift does not alter those settings. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
 

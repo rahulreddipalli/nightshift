@@ -12,7 +12,7 @@ void main() {
       (call) async => null,
     );
     await tester.pumpWidget(const EchoApp());
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
     expect(find.text('DEMO'), findsOneWidget);
     expect(find.text('Afterlight'), findsWidgets);
     await tester.enterText(find.byType(TextField).first, 'Glass');
