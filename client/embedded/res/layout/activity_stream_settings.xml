@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="#0D1018">
+    <androidx.appcompat.widget.Toolbar
+        android:id="@+id/echo_settings_toolbar"
+        android:layout_width="match_parent" android:layout_height="72dp"
+        android:background="#171C28"
+        android:theme="@style/ThemeOverlay.AppCompat.Dark.ActionBar"
+        app:titleTextColor="#F0F2F9"
+        app:subtitleTextColor="#A0A8BD"
+        app:contentInsetStartWithNavigation="16dp"
+        app:navigationIcon="@drawable/echo_settings_back" />
+    <View android:layout_width="match_parent" android:layout_height="1dp"
+        android:background="#30384A" />
+    <FrameLayout android:id="@+id/stream_settings"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" />
+</LinearLayout>

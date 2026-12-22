@@ -4,11 +4,11 @@
 
 A personal cloud gaming launcher for Android and Windows. Nightshift is a distinct library UI for Apollo-powered personal cloud gaming. Echo Android embeds the open-source Artemis streaming engine; Echo Windows uses a compatible installed Moonlight desktop client.
 
-## Echo 0.3 — integrated Android streaming
+## Echo 0.4 — organised integrated Android streaming
 
 **Origin** is the Python host; **Echo** is the Android/Windows client. The streaming stack remains Apollo/Artemis (or compatible Moonlight desktop).
 
-Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo library actions never send network commands. Native builds can connect via Settings; the browser build is deliberately demo-only. On Android, Settings > Streaming preferences opens the integrated native preferences even without Origin configured. Settings > Streaming hosts explicitly opens real PC discovery/pairing. Native Artemis settings and playback share one app, database and preference store.
+Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo library actions never send network commands. Native builds can connect via Settings; the browser build is deliberately demo-only. On Android, Settings > Streaming preferences opens the integrated settings hub even without Origin configured. Eight categories each have a dedicated basic page and a separate Advanced settings page; toolbar and system Back return to basic, then the hub. All original native settings remain available where supported by the device. Settings > Streaming hosts explicitly opens real PC discovery/pairing. Native Artemis settings and playback share one app, database and preference store.
 
 ### Android installation
 
@@ -26,7 +26,7 @@ GitHub Actions builds Android, Windows and a **web-demo artifact from the same F
 - Local-only Apollo connect/disconnect event API, grace period, reconnect cancellation and conservative input guard.
 - Optional locally configured mode-change commands. Automatic sleep is **off** until hardware validation.
 
-Not yet tested on real Windows/Android hardware. The Android engine is built into the release APK, not emulated in Flutter. The original native settings, pairing and connection screens remain recognizably Artemis; a full Echo redesign of these screens is future work. There is no guaranteed dark resume, automatic local display restoration, or built-in RGB integration in this version. The native connection UI or a Windows desktop may appear during slow game launches. The plan for these is in [Hardware validation](docs/hardware.md).
+Not yet tested on real Windows/Android hardware. The Android engine is built into the release APK, not emulated in Flutter. Global stream settings now use the Echo category navigation with native preference widgets. The native profile editor, pairing and connection screens retain their upstream presentation. There is no guaranteed dark resume, automatic local display restoration, or built-in RGB integration in this version. The native connection UI or a Windows desktop may appear during slow game launches. The plan for these is in [Hardware validation](docs/hardware.md).
 
 ## Host (Windows 11, RTX 5090)
 

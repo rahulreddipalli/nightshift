@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
+from settings_integration import patch_settings
+
 CLIENT = pathlib.Path(__file__).resolve().parents[1]
 ARTEMIS_REVISION = "c5cf27f4dc822db0e863c4691e7a70c74bea977a"
 NS = "http://schemas.android.com/apk/res/android"
@@ -76,8 +78,8 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     app_gradle = artemis / "app/build.gradle"
     build = app_gradle.read_text()
     build = replace_once(build, "minSdk 21", "minSdk 24")
-    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.3.0"')
-    build = replace_once(build, "versionCode = 57", "versionCode = 4")
+    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.4.0"')
+    build = replace_once(build, "versionCode = 57", "versionCode = 5")
     # Separate package from upstream Artemis and the old Echo handoff preview.
     build = replace_once(build, 'applicationId "com.limelight"', 'applicationId "com.nightshift.echo"')
     build = replace_once(build, 'applicationId "com.limelight.root"', 'applicationId "com.nightshift.echo.root"')
@@ -104,6 +106,10 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     for node in pc.findall("intent-filter"):
         if any(c.get(A + "name") == "android.intent.action.MAIN" for c in node.findall("action")):
             pc.remove(node)
+    # StreamSettings handles category/advanced navigation before exiting.
+    stream_settings = next(node for node in app.findall("activity")
+                           if node.get(A + "name") == ".preferences.StreamSettings")
+    stream_settings.set(A + "enableOnBackInvokedCallback", "false")
     echo = ET.SubElement(app, "activity", {
         A + "name": "com.nightshift.gaming.EchoActivity",
         A + "exported": "true",
@@ -151,6 +157,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
         <item name="colorAccent">#A4B9FF</item>
         <item name="android:colorAccent">#A4B9FF</item>''')
     styles.write_text(text)
+    patch_settings(artemis)
 
 
 def main() -> None:

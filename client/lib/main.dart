@@ -481,7 +481,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     const SizedBox(height: 10),
     Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
-          title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Resolution, HDR, codec, bitrate and controls' : 'Available when connected'),
+          title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Video, performance, audio and input settings' : 'Available when connected'),
           trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
       if (embeddedStreaming) ...[
         const Divider(),
@@ -497,7 +497,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             style: const TextStyle(color: secondaryText, height: 1.5))),
     ])),
     const SizedBox(height: 24),
-    const Text('Nightshift Echo  ·  0.3.0', style: TextStyle(color: secondaryText)),
+    const Text('Nightshift Echo  ·  0.4.0', style: TextStyle(color: secondaryText)),
   ]);
 
   Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [

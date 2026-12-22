@@ -34,3 +34,15 @@ provided by the pinned upstream code. No separate Artemis install is needed.
 Pairing data is new because the integrated app has a different Android package
 ID from Artemis and the old handoff app. No automatic import of app-private data.
 An actual stream cannot be validated by a Flutter widget test.
+
+
+## Global streaming settings navigation (0.4)
+
+Echo groups all 124 pinned Artemis XML preferences into eight categories with
+independent basic and advanced pages. All preferences remain attached to the same
+native PreferenceScreen, preserving cross-page dependencies, data storage,
+capability filtering, callbacks, input validation and dialogs. The global
+settings activity preserves its route when reloaded and uses Android Back or the
+toolbar Back button for advanced -> basic -> hub -> Echo. The build verifies
+complete, non-duplicate routing and tests the navigation parent contract before
+compilation. The separate per-profile editor retains its upstream UI.
