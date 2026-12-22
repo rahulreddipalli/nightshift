@@ -4,15 +4,23 @@ import android.content.Intent;
 import androidx.annotation.NonNull;
 import com.limelight.Game;
 import com.limelight.ShortcutTrampoline;
-import com.limelight.preferences.StreamSettings;
-import io.flutter.embedding.android.FlutterActivity;
+import com.limelight.preferences.EchoSettingsBridge;
+import io.flutter.embedding.android.FlutterFragmentActivity;
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /** Echo's Flutter library and the native Artemis activities live in one application. */
-public class EchoActivity extends FlutterActivity {
+public class EchoActivity extends FlutterFragmentActivity {
     private static final String CHANNEL = "nightshift/stream";
     private EchoHostBridge origins;
+    private EchoSettingsBridge settingsModel;
+    public void invalidateSettingsModel() {
+        if (settingsModel != null) settingsModel.invalidate();
+    }
+    @Override public void onConfigurationChanged(@NonNull android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        invalidateSettingsModel();
+    }
 
     @Override protected void onResume() {
         super.onResume();
@@ -31,17 +39,14 @@ public class EchoActivity extends FlutterActivity {
     public void configureFlutterEngine(@NonNull FlutterEngine engine) {
         super.configureFlutterEngine(engine);
         origins = new EchoHostBridge(this);
+        settingsModel = new EchoSettingsBridge(this);
         new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL)
             .setMethodCallHandler((call, result) -> {
                 try {
-                    if (origins.handle(call, result)) return;
+                    if (settingsModel.handle(call, result) || origins.handle(call, result)) return;
                     switch (call.method) {
                         case "isEmbedded":
                             result.success(true);
-                            return;
-                        case "openClient":
-                            startActivity(new Intent(this, StreamSettings.class));
-                            result.success(null);
                             return;
                         case "launch":
                             String host = call.argument("hostName");

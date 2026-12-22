@@ -73,3 +73,13 @@ dashboard links remain clearly labelled as upstream. Reviewed translations of
 simple names are retained; changed descriptions temporarily fall back to English.
 The upstream source, engine/protocol identifiers, credits and licence remain
 unchanged.
+
+
+## Integrated settings (0.6)
+
+EchoSettingsBridge owns the original engine PreferenceFragment model without
+displaying its activity. The Flutter settings tab consumes its device-filtered
+preferences and calls native change listeners and setters. Custom controls retain
+their upstream keys but are merged into the corresponding primary rows. File
+pickers, destructive confirmations and external links retain their native actions.
+The original native profile editor is not yet redesigned.

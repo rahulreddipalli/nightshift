@@ -88,6 +88,28 @@ def patch_settings(artemis: Path) -> None:
                 echoNavigator.show(host.getEchoPage());
             }
         }""")
+    # The same fragment is a headless model under Echo's FlutterFragmentActivity.
+    text = once(text, "AppCompatActivity activity = (AppCompatActivity) requireActivity();",
+                "Activity activity = requireActivity();")
+    text = once(text, "        protected void reloadSettings() {", """        protected void reloadSettings() {
+            if (getActivity() instanceof com.nightshift.gaming.EchoActivity) {
+                ((com.nightshift.gaming.EchoActivity)getActivity()).invalidateSettingsModel();
+                return;
+            }""")
+    text = once(text, "if (isNativeRes) {", "if (isNativeRes && !(getActivity() instanceof com.nightshift.gaming.EchoActivity)) {")
+    text = once(text, "if (nativeFramerateShown && values[values.length - 1].toString().equals(newValue.toString())) {",
+                "if (!(getActivity() instanceof com.nightshift.gaming.EchoActivity) && nativeFramerateShown && values[values.length - 1].toString().equals(newValue.toString())) {")
+    text = once(text, "        private void resetBitrateToDefault(SharedPreferences prefs, String res, String fps) {", """        boolean echoNativeWarning(String key, String value) {
+            ListPreference p = findPreference(key);
+            if (p == null) return false;
+            int index = p.findIndexOfValue(value);
+            if (PreferenceConfiguration.RESOLUTION_PREF_STRING.equals(key))
+                return index >= nativeResolutionStartIndex;
+            return PreferenceConfiguration.FPS_PREF_STRING.equals(key)
+                && nativeFramerateShown && index >= 0 && index == p.getEntryValues().length - 1;
+        }
+
+        private void resetBitrateToDefault(SharedPreferences prefs, String res, String fps) {""")
     # Keep offline logging and Android sharing, but never pre-address Echo
     # diagnostics to an unrelated upstream community account.
     text = once(text, "                        String emailRecipient = context.getString(R.string.email_recipient);\n", "")
@@ -95,6 +117,26 @@ def patch_settings(artemis: Path) -> None:
     text = once(text, '"artemistics_logs.txt"', '"nightshift_echo_performance.txt"')
     path.write_text(text)
     shutil.copyfile(DIR / "EchoSettingsNavigator.java", java / "EchoSettingsNavigator.java")
+    shutil.copyfile(DIR / "EchoSettingsBridge.java", java / "EchoSettingsBridge.java")
+    slider = java / "SeekBarPreference.java"
+    source = slider.read_text()
+    source = once(source, "    public void showDialog() {", """    public int echoMin() { return minValue; }
+    public int echoMax() { return maxValue; }
+    public int echoStep() { return stepSize; }
+    public int echoDivisor() { return divisor; }
+    public String echoSuffix() { return suffix == null ? "" : suffix; }
+    public int echoValue() { return shouldPersist() ? getPersistedInt(defaultValue) : currentValue; }
+    public boolean echoSetValue(int value) {
+        if (!callChangeListener(value)) return false;
+        currentValue = value;
+        if (shouldPersist()) persistInt(value);
+        notifyChanged();
+        return true;
+    }
+
+    public void showDialog() {""")
+    slider.write_text(source)
+
     xml = main / "res/xml/preferences.xml"
     generate_routes(xml, java / "EchoSettingsPages.java")
     # Verify the exact Java routes assembled into the app before Gradle builds.

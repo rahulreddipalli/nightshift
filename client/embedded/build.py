@@ -80,8 +80,8 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     app_gradle = artemis / "app/build.gradle"
     build = app_gradle.read_text()
     build = replace_once(build, "minSdk 21", "minSdk 24")
-    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.5.1"')
-    build = replace_once(build, "versionCode = 57", "versionCode = 7")
+    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.6.0"')
+    build = replace_once(build, "versionCode = 57", "versionCode = 8")
     # Separate package from upstream Artemis and the old Echo handoff preview.
     build = replace_once(build, 'applicationId "com.limelight"', 'applicationId "com.nightshift.echo"')
     build = replace_once(build, 'applicationId "com.limelight.root"', 'applicationId "com.nightshift.echo.root"')
@@ -135,7 +135,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     shutil.copyfile(CLIENT / "embedded/EchoActivity.java", java / "EchoActivity.java")
     res = artemis / "app/src/main/res/values"
     (res / "echo_theme.xml").write_text("""<resources>
-  <style name="EchoLaunchTheme" parent="android:style/Theme.Material.NoActionBar">
+  <style name="EchoLaunchTheme" parent="SettingsTheme">
     <item name="android:windowBackground">#0D1018</item>
     <item name="android:statusBarColor">#0D1018</item>
     <item name="android:navigationBarColor">#0D1018</item>

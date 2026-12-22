@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'core.dart';
 import 'demo.dart';
 import 'artwork.dart';
+import 'settings_view.dart';
 
 void main() => runApp(const EchoApp());
 const ink = Color(0xff0d1018);
@@ -180,7 +181,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     setState(() {
       generation++; busy = false; demo = value; error = null;
       status = demo ? 'Sleeping' : 'Not connected';
-      page = EchoPage.library; search.clear();
+      if (page != EchoPage.settings) page = EchoPage.library; search.clear();
     });
     if (!demo && (embeddedStreaming ? selectedOrigin != null : settings.configured)) unawaited(sync());
   }
@@ -660,7 +661,10 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     ])),
   ]);
 
-  Widget settingsBody() => PanelPage(children: [
+  Widget settingsBody() => embeddedStreaming ? EchoSettingsView(
+    demo: demo, demoEnabled: supportsLiveHost && !busy, onDemo: setDemo,
+    load: streamSettingsSnapshot, change: changeStreamSetting, action: invokeStreamSetting,
+  ) : PanelPage(children: [
     const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
     const SizedBox(height: 22),
     const Text('GENERAL', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
@@ -685,7 +689,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             style: const TextStyle(color: secondaryText, height: 1.5))),
     ])),
     const SizedBox(height: 24),
-    const Text('Nightshift Echo  ·  0.5.0', style: TextStyle(color: secondaryText)),
+    const Text('Nightshift Echo  ·  0.6.0', style: TextStyle(color: secondaryText)),
   ]);
 
   Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [

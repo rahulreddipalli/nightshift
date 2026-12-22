@@ -193,3 +193,12 @@ Future<void> launchStream(HostSettings s, Library lib, Game game) async {
   }
   throw UnsupportedError('Use the Android or Windows build.');
 }
+
+List<Map<String,dynamic>> _settingsResult(List? raw) => (raw ?? const [])
+    .map((row) => Map<String,dynamic>.from(row as Map)).toList();
+Future<List<Map<String,dynamic>>> streamSettingsSnapshot() async =>
+    _settingsResult(await _originChannel.invokeMethod<List>('settingsSnapshot'));
+Future<List<Map<String,dynamic>>> changeStreamSetting(String key, Object value) async =>
+    _settingsResult(await _originChannel.invokeMethod<List>('settingsChange', {'key': key, 'value': value}));
+Future<List<Map<String,dynamic>>> invokeStreamSetting(String key) async =>
+    _settingsResult(await _originChannel.invokeMethod<List>('settingsAction', {'key': key}));
