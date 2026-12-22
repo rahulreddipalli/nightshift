@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 
 from settings_integration import patch_settings
 from host_integration import patch_hosts
+from branding import patch_branding
 
 CLIENT = pathlib.Path(__file__).resolve().parents[1]
 ARTEMIS_REVISION = "c5cf27f4dc822db0e863c4691e7a70c74bea977a"
@@ -79,19 +80,20 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     app_gradle = artemis / "app/build.gradle"
     build = app_gradle.read_text()
     build = replace_once(build, "minSdk 21", "minSdk 24")
-    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.5.0"')
-    build = replace_once(build, "versionCode = 57", "versionCode = 6")
+    build = replace_once(build, 'versionName "20.2.6"', 'versionName "0.5.1"')
+    build = replace_once(build, "versionCode = 57", "versionCode = 7")
     # Separate package from upstream Artemis and the old Echo handoff preview.
     build = replace_once(build, 'applicationId "com.limelight"', 'applicationId "com.nightshift.echo"')
     build = replace_once(build, 'applicationId "com.limelight.root"', 'applicationId "com.nightshift.echo.root"')
     build = replace_once(build, 'applicationIdSuffix ".noir"', 'signingConfig signingConfigs.debug')
     build = build.replace('resValue "string", "app_label", "Artemis"', 'resValue "string", "app_label", "Nightshift Echo"')
     build = build.replace('resValue "string", "app_label_game", "Artemis (Game)"', 'resValue "string", "app_label_game", "Nightshift Echo"')
+    build = build.replace('resValue "string", "app_label_root", "Artemis (Root)"', 'resValue "string", "app_label_root", "Nightshift Echo (Root)"')
     # Initially avoid an extra R8 pass over the Flutter engine/plugins.
     build = build.replace("minifyEnabled true", "minifyEnabled false")
     build = replace_once(build, 'include "x86", "x86_64", "armeabi-v7a", "arm64-v8a"', 'include "arm64-v8a"')
     build = re.sub(r'("obtainium_app_url",\s*)"https://apps\.obtainium[^"]+"',
-                   r'\1"https://github.com/rahulreddipalli/nightshift/releases"', build)
+                   r'\1"https://github.com/rahulreddipalli/nightshift"', build)
     build = replace_once(build, "dependencies {", f"dependencies {{\n    implementation '{coordinates}'")
     app_gradle.write_text(build)
 
@@ -158,6 +160,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
         <item name="colorAccent">#A4B9FF</item>
         <item name="android:colorAccent">#A4B9FF</item>''')
     styles.write_text(text)
+    patch_branding(artemis)
     patch_settings(artemis)
     patch_hosts(artemis)
 

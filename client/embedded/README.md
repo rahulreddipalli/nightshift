@@ -59,3 +59,17 @@ through the pinned native HTTPS connection and cached separately by host UUID.
 This path does not require the Python companion or a separate host login. Cover
 art for direct native libraries is not yet fetched. Windows uses the legacy
 companion API and external desktop client.
+
+
+## Presentation cleanup (0.5.1)
+
+The build rewrites inherited display strings using `branding.py` before Android
+resource compilation. Host-only features describe their required capabilities,
+rather than claiming Origin is already available or restricting compatibility to
+a name. Software Update opens the Nightshift releases; Follow Nightshift opens
+the repository for GitHub watch notifications. Performance reports still share
+through Android, with no preselected recipient. Upstream guide and community
+dashboard links remain clearly labelled as upstream. Reviewed translations of
+simple names are retained; changed descriptions temporarily fall back to English.
+The upstream source, engine/protocol identifiers, credits and licence remain
+unchanged.

@@ -42,10 +42,6 @@ with tempfile.TemporaryDirectory() as temp:
     tree = ET.parse(manifest)
     doc = tree.getroot()
     ET.SubElement(doc, "uses-permission", {f"{{{ns}}}name": "android.permission.INTERNET"})
-    queries = doc.find("queries")
-    if queries is None:
-        queries = ET.SubElement(doc, "queries")
-    ET.SubElement(queries, "package", {f"{{{ns}}}name": "com.limelight.noir"})
     doc.find("application").set(f"{{{ns}}}label", "Nightshift Echo")
     tree.write(manifest, encoding="utf-8", xml_declaration=True)
 subprocess.run([flutter, "pub", "get"], cwd=root, check=True, shell=os.name == "nt")

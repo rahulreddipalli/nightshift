@@ -6,6 +6,8 @@ A personal cloud gaming launcher for Android and Windows. Nightshift is a distin
 
 ## Echo 0.5 — unified Android Origin directory
 
+0.5.1 refreshes inherited engine language, host-capability descriptions and update links with Echo branding. Diagnostics sharing no longer pre-fills an upstream email recipient. Upstream documentation and licensing remain attributed.
+
 **Origin** is the Python host; **Echo** is the Android/Windows client. The streaming stack remains Apollo/Artemis (or compatible Moonlight desktop).
 
 Echo starts in safe demo mode until a real Origin is configured. Explore the fictional library with original artwork, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo library actions never send network commands. On Android, the Origin page automatically discovers LAN PCs and lists previously paired PCs even when offline. Playable game lists are retrieved using the existing native paired client credentials and cached per PC; no external companion API is needed for this path. The browser build is deliberately demo-only. On Android, Settings > Streaming preferences opens the integrated settings hub even without Origin configured. Eight categories each have a dedicated basic page and a separate Advanced settings page; toolbar and system Back return to basic, then the hub. All original native settings remain available where supported by the device. Choose a discovered PC on the Origin page, enter Echo’s PIN on your PC, and select its library. Forget removes the local entry and pin; revoke host permissions in Apollo separately if required. Settings contains preferences only. Native Artemis settings and playback share one app, database and preference store.

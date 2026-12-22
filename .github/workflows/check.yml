@@ -33,6 +33,8 @@ jobs:
         working-directory: client
       - run: flutter test
         working-directory: client
+      - name: Test presentation branding
+        run: python3 -m unittest discover -s client/embedded -p test_branding.py
       - name: Fetch pinned Artemis engine and native submodules
         uses: actions/checkout@v4
         with:

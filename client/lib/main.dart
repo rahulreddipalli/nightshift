@@ -444,7 +444,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       final raw = await api.get('/v1/library');
       final fresh = Library.fromJson(raw);
       final matches = fresh.games.where((g) => g.id == game.id).toList();
-      if (matches.isEmpty) throw StateError('This game is no longer published on Apollo.');
+      if (matches.isEmpty) throw StateError('This game is no longer available on this Origin.');
       if (fresh.hostName != original!.hostName ||
           (original.hostUuid.isNotEmpty && fresh.hostUuid != original.hostUuid)) {
         throw StateError('Host identity changed. Refresh and retry.');
@@ -910,7 +910,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   @override
   Widget build(BuildContext context) {
     const labels = ['Origin HTTPS URL', 'Access token', 'Certificate fingerprint',
-      'Ethernet MAC address', 'LAN broadcast address', 'Moonlight / Artemis executable'];
+      'Ethernet MAC address', 'LAN broadcast address', 'Desktop streaming client executable'];
     return AlertDialog(title: const Text('Connect Origin'), content: SizedBox(width: 470,
       child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('Copy your private connection details from Origin setup.', style: TextStyle(color: secondaryText)),
@@ -1011,7 +1011,7 @@ class OriginDirectory extends StatelessWidget {
     if (snapshot.discovered.isEmpty) Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('No new PCs found', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 7),
-      const Text('Make sure your PC is awake and running Origin or Apollo on the same network.',
+      const Text('Make sure your PC is awake and its streaming server is running on the same network.',
         style: TextStyle(color: secondaryText)),
       const SizedBox(height: 12),
       OutlinedButton.icon(onPressed: working ? null : onAdd,
@@ -1073,7 +1073,7 @@ class _PairOriginDialogState extends State<PairOriginDialog> {
     child: AlertDialog(
       title: Text('Pair ${widget.host.name}'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Enter this PIN on your PC in Origin or Apollo.'),
+        const Text('Enter this PIN in the streaming server interface on your PC.'),
         const SizedBox(height: 16),
         Text(widget.pin, style: const TextStyle(fontSize: 40, letterSpacing: 9, fontWeight: FontWeight.w800, color: accent)),
         const SizedBox(height: 18),

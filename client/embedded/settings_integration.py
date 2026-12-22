@@ -88,6 +88,11 @@ def patch_settings(artemis: Path) -> None:
                 echoNavigator.show(host.getEchoPage());
             }
         }""")
+    # Keep offline logging and Android sharing, but never pre-address Echo
+    # diagnostics to an unrelated upstream community account.
+    text = once(text, "                        String emailRecipient = context.getString(R.string.email_recipient);\n", "")
+    text = once(text, "                            emailIntent.putExtra(Intent.EXTRA_EMAIL, new String[]{emailRecipient});\n", "")
+    text = once(text, '"artemistics_logs.txt"', '"nightshift_echo_performance.txt"')
     path.write_text(text)
     shutil.copyfile(DIR / "EchoSettingsNavigator.java", java / "EchoSettingsNavigator.java")
     xml = main / "res/xml/preferences.xml"
@@ -98,7 +103,10 @@ def patch_settings(artemis: Path) -> None:
                         str(DIR / "SettingsPagesTest.java")], check=True)
         subprocess.run(["java", "-cp", out, "com.limelight.preferences.SettingsPagesTest"], check=True)
     # The software-update control should not recommend installing upstream over Echo.
-    xml.write_text(once(xml.read_text(),
-                         'url="https://github.com/ClassicOldSong/moonlight-android/releases"',
-                         'url="https://github.com/rahulreddipalli/nightshift/releases"'))
+    preferences = once(xml.read_text(),
+                       'url="https://github.com/ClassicOldSong/moonlight-android/releases"',
+                       'url="https://github.com/rahulreddipalli/nightshift/releases"')
+    preferences = once(preferences, 'url="@string/obtainium_app_url"',
+                       'url="https://github.com/rahulreddipalli/nightshift"')
+    xml.write_text(preferences)
     shutil.copytree(DIR / "res", main / "res", dirs_exist_ok=True)
