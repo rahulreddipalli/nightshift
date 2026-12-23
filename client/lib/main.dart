@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'android_layout.dart';
 import 'demo_settings.dart';
 import 'core.dart';
@@ -80,10 +81,18 @@ class _EchoScreenState extends State<EchoScreen>
   SortMode sort = SortMode.recent;
   final Set<String> favourites = {};
   final List<String> recent = [];
+  List<String> libraryRecent = const [];
+  bool searchActive = false;
   String status = 'Connecting';
   String? error;
   Game? launching, demoRetry;
   String? detailGameId;
+  String? launchError, launchErrorGameId;
+  final viewportKey = GlobalKey();
+  final artworkKeys = <String, GlobalKey>{};
+  final featuredArtworkKey = GlobalKey();
+  GlobalKey? detailArtworkKey;
+  Rect? detailSource;
   late final detailAnimation = AnimationController(vsync: this);
   bool detailsDismissed = false;
   bool settingsOpen = false;
@@ -117,7 +126,14 @@ class _EchoScreenState extends State<EchoScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadDemoSettings());
-    search.addListener(() { if (mounted) setState(() {}); });
+    search.addListener(() {
+      if (!mounted) return;
+      final active = search.text.trim().isNotEmpty;
+      if (androidLayout && active && !searchActive && libraryScroll.hasClients) {
+        libraryScroll.jumpTo(0);
+      }
+      setState(() => searchActive = active);
+    });
     if (supportsLiveHost) {
       unawaited(initialize());
     } else {
@@ -255,6 +271,7 @@ class _EchoScreenState extends State<EchoScreen>
         status = demo ? 'Sleeping' : 'Checking connection';
         favourites.addAll(preferences['favourites'] ?? <String>[]);
         recent.addAll(preferences['recent'] ?? <String>[]);
+        libraryRecent = List.of(recent);
       });
       if (embeddedStreaming && page == EchoPage.origin && !demo) unawaited(beginDiscovery());
       if (!demo) await sync();
@@ -284,6 +301,9 @@ class _EchoScreenState extends State<EchoScreen>
     if (busy && launching != null) return;
     if (androidLayout && next == EchoPage.origin) FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
+      if (androidLayout && next == EchoPage.library && page != EchoPage.library) {
+        libraryRecent = List.of(recent);
+      }
       page = next;
       if (!androidLayout) search.clear();
     });
@@ -419,6 +439,7 @@ class _EchoScreenState extends State<EchoScreen>
       setState(() {
         generation++;
         selectedOrigin = host.uuid; demo = false; library = cached;
+        libraryRecent = List.of(recent);
         detailGameId = null; detailsDismissed = false; detailQuality = null;
         status = host.online ? 'Checking connection' : 'Offline or sleeping';
         originError = null; error = null; page = EchoPage.library;
@@ -537,8 +558,10 @@ class _EchoScreenState extends State<EchoScreen>
     final s = settings;
     final original = library;
     setState(() {
-      busy = true; launching = game; launchStep = 0; status = 'Waking Origin';
-      error = null; demoRetry = null; cancelled = false; simulatedReady = false; demoDisconnected = false;
+      busy = true; launching = game; launchStep = 0;
+      status = embeddedStreaming && !mode ? 'Connecting stream' : 'Waking Origin';
+      error = null; demoRetry = null; launchError = null; launchErrorGameId = null;
+      cancelled = false; simulatedReady = false; demoDisconnected = false;
     });
     try {
       if (mode) {
@@ -554,8 +577,7 @@ class _EchoScreenState extends State<EchoScreen>
             setState(() {
               demoWakeTimeout = false;
               status = 'Sleeping';
-              error = 'Demo Origin did not wake.';
-              demoRetry = game;
+              showLaunchError(game, 'Demo Origin did not wake.');
             });
             return;
           }
@@ -571,8 +593,11 @@ class _EchoScreenState extends State<EchoScreen>
           throw StateError('Select a saved Origin first.');
         }
         setState(() => launchStep = 2);
-        await launchStream(s, original, game);
-        if (mounted) setState(() { status = 'Connecting stream'; recordPlay(game); });
+        final connected = await launchStream(s, original, game);
+        if (mounted) setState(() {
+          status = connected ? 'Online' : 'Connection cancelled';
+          if (connected) recordPlay(game);
+        });
         return;
       }
       bool ready = false;
@@ -601,7 +626,12 @@ class _EchoScreenState extends State<EchoScreen>
       await launchStream(s, fresh, matches.first);
       if (mounted) setState(() { library = fresh; status = 'Online'; recordPlay(game); });
     } catch (e) {
-      if (mounted && !cancelled) setState(() { error = 'Could not launch: $e'; status = 'Launch failed'; });
+      if (mounted && !cancelled) setState(() {
+        showLaunchError(game, e is PlatformException
+            ? e.message ?? 'Could not start the stream.'
+            : 'Could not launch: $e');
+        status = 'Launch failed';
+      });
     } finally {
       if (mounted && !simulatedReady) {
         setState(() { busy = false; launching = null; if (cancelled) status = demo ? 'Sleeping' : 'Connection cancelled'; });
@@ -610,14 +640,27 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
+  void showLaunchError(Game game, String message) {
+    if (androidLayout && detailGameId == game.id) {
+      launchError = message;
+      launchErrorGameId = game.id;
+    } else {
+      error = message;
+      demoRetry = game;
+    }
+  }
+
+  List<String> get browserRecent => androidLayout ? libraryRecent : recent;
+
   List<Game> filteredGames() {
+    final order = browserRecent;
     final q = search.text.trim().toLowerCase();
     final list = games.where((game) =>
         game.name.toLowerCase().contains(q) &&
         (!showingFavourites || favourites.contains(game.id))).toList();
     list.sort((a, b) {
       if (sort == SortMode.recent) {
-        final ai = recent.indexOf(a.id), bi = recent.indexOf(b.id);
+        final ai = order.indexOf(a.id), bi = order.indexOf(b.id);
         final c = (ai < 0 ? 9999 : ai).compareTo(bi < 0 ? 9999 : bi);
         if (c != 0) return c;
         if (demo) return (demoTitle(a)?.art ?? 0).compareTo(demoTitle(b)?.art ?? 0);
@@ -669,10 +712,33 @@ class _EchoScreenState extends State<EchoScreen>
     });
   }
 
+  GlobalKey artworkKeyFor(Game game) => artworkKeys.putIfAbsent(game.id, GlobalKey.new);
+
+  Rect? artworkBounds(GlobalKey? key) {
+    final art = key?.currentContext?.findRenderObject();
+    final root = viewportKey.currentContext?.findRenderObject();
+    if (art is! RenderBox || root is! RenderBox || !art.attached || !root.attached ||
+        !art.hasSize || !root.hasSize) return null;
+    final bounds = art.localToGlobal(Offset.zero, ancestor: root) & art.size;
+    final Object? viewport = RenderAbstractViewport.maybeOf(art);
+    final visible = viewport is RenderBox && viewport.hasSize
+        ? viewport.localToGlobal(Offset.zero, ancestor: root) & viewport.size
+        : Offset.zero & root.size;
+    final clipped = bounds.intersect(visible).intersect(Offset.zero & root.size);
+    return clipped.isEmpty ? null : clipped;
+  }
+
+  void playFromLibrary(Game game, GlobalKey? artwork) {
+    if (busy) return;
+    if (androidLayout) unawaited(detail(game, artwork: artwork));
+    unawaited(play(game));
+  }
+
   void dismissDetails() {
     if (detailGameId != null) {
       if (detailAnimation.status == AnimationStatus.reverse) return;
       final closingId = detailGameId;
+      setState(() => detailSource = artworkBounds(detailArtworkKey));
       detailAnimation.animateBack(0, duration: androidExpandDuration(context)).then((_) {
         if (mounted && detailGameId == closingId) clearDetails();
       });
@@ -682,20 +748,27 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   void clearDetails() {
+    final id = detailGameId;
+    if (id != null) returnFocus = gameCardFocus(id);
     setState(() {
       detailGameId = null;
       detailQuality = null;
+      detailSource = null;
+      detailArtworkKey = null;
       detailsDismissed = true;
     });
     restoreGameFocus();
   }
 
-  Future<void> detail(Game game) async {
+  Future<void> detail(Game game, {GlobalKey? artwork}) async {
     if (androidLayout) {
+      if (busy) return;
       FocusManager.instance.primaryFocus?.unfocus();
       returnFocus = gameCardFocus(game.id);
       setState(() {
         detailGameId = game.id;
+        detailArtworkKey = artwork;
+        detailSource = artworkBounds(artwork);
         detailQuality = null;
         detailsDismissed = false;
       });
@@ -724,6 +797,8 @@ class _EchoScreenState extends State<EchoScreen>
     double bottomPadding = 0,
   }) {
     final title = demoTitle(game);
+    final pending = androidLayout && launching?.id == game.id && !simulatedReady;
+    final failed = androidLayout && launchErrorGameId == game.id ? launchError : null;
     final art = ClipRRect(borderRadius: BorderRadius.circular(14),
       child: AspectRatio(aspectRatio: landscape ? 1.55 : 2.1, child: GameArtwork(game: game)));
     final actions = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -738,7 +813,7 @@ class _EchoScreenState extends State<EchoScreen>
         leading: const Icon(Icons.tune),
         title: Text(androidLayout ? 'Adjust per game settings' : 'Game Settings'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () {
+        onTap: pending ? null : () {
           if (closeOnAction && embeddedStreaming) onClose();
           editDemoGame(game);
         },
@@ -751,6 +826,7 @@ class _EchoScreenState extends State<EchoScreen>
         ),
       ),
       const SizedBox(height: 12),
+      if (failed != null) Text(failed, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       Wrap(spacing: 10, runSpacing: 8, children: [
         FilledButton.icon(
           autofocus: androidLayout && detailGameId == game.id,
@@ -758,11 +834,16 @@ class _EchoScreenState extends State<EchoScreen>
             if (closeOnAction) onClose();
             unawaited(play(game));
           },
-          icon: const Icon(Icons.play_arrow_rounded),
-          label: Text(androidLayout ? 'Launch' : demo ? 'Try launch' : 'Play now'),
+          icon: pending
+              ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.play_arrow_rounded),
+          label: Text(pending ? (demo && launchStep == 0 ? 'Waking PC…' : 'Connecting…')
+              : failed != null ? 'Retry' : androidLayout ? 'Launch' : demo ? 'Try launch' : 'Play now'),
         ),
+        if (pending && demo)
+          TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel')),
         OutlinedButton.icon(
-          onPressed: () {
+          onPressed: pending ? null : () {
             toggleFavorite(game);
             if (closeOnAction) onClose();
           },
@@ -782,7 +863,7 @@ class _EchoScreenState extends State<EchoScreen>
         ],
         if (androidLayout) Align(
           alignment: Alignment.centerRight,
-          child: IconButton(tooltip: 'Close game details', onPressed: onClose, icon: const Icon(Icons.close)),
+          child: IconButton(tooltip: 'Close game details', onPressed: pending ? null : onClose, icon: const Icon(Icons.close)),
         ),
         if (landscape) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(flex: 2, child: art),
@@ -876,7 +957,10 @@ class _EchoScreenState extends State<EchoScreen>
       final modalDetails = detailGameId != null && selected?.id == detailGameId;
       final covered = launching != null || originExpanded || modalDetails;
       final region = window.trailing;
-      final detailBubble = androidBubbleBounds(region, maxWidth: double.infinity);
+      final detailPane = window.primary;
+      final detailBubble = androidBubbleBounds(detailPane, maxWidth: double.infinity);
+      final source = detailSource?.intersect(detailPane);
+      final showLaunchOverlay = launching != null && (!modalDetails || simulatedReady);
       final landscapeDetails = detailBubble.width >= 520 &&
           detailBubble.width > detailBubble.height;
 
@@ -891,7 +975,7 @@ class _EchoScreenState extends State<EchoScreen>
       }
       void back() {
         if (launching != null) {
-          closeLaunch();
+          if (demo) closeLaunch();
         } else if (originExpanded) {
           navigate(EchoPage.library);
         } else if (selected != null) {
@@ -906,7 +990,7 @@ class _EchoScreenState extends State<EchoScreen>
           actions: <Type, Action<Intent>>{
             DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { back(); return null; }),
           },
-          child: Stack(children: [
+          child: Stack(key: viewportKey, children: [
           Positioned.fromRect(
             key: const ValueKey('library-pane'),
             rect: window.primary,
@@ -955,7 +1039,7 @@ class _EchoScreenState extends State<EchoScreen>
             Positioned.fill(child: AnimatedBuilder(
               animation: detailAnimation,
               child: GestureDetector(
-                excludeFromSemantics: true, onTap: dismissDetails,
+                excludeFromSemantics: true, onTap: launching == null ? dismissDetails : null,
                 child: const ColoredBox(color: Color(0x88000000)),
               ),
               builder: (context, child) => Opacity(
@@ -963,19 +1047,17 @@ class _EchoScreenState extends State<EchoScreen>
                 child: child,
               ),
             )),
-            Positioned.fromRect(
-              key: const ValueKey('game-details-bubble'),
-              rect: detailBubble,
-              child: ExcludeSemantics(excluding: launching != null, child: ExcludeFocus(
-                excluding: launching != null,
-                child: AndroidBubbleTransition(
-                  animation: detailAnimation,
-                  alignment: Alignment.center,
-                  child: FocusScope(child: Material(
-                    color: surface,
-                    child: gameDetails(selected!, onClose: dismissDetails, quality: quality, landscape: landscapeDetails),
-                  )),
-                ),
+            AndroidGameBubble(
+              animation: detailAnimation,
+              source: source != null && !source.isEmpty ? source : null,
+              destination: detailBubble,
+              artwork: GameArtwork(game: selected!),
+              child: ExcludeSemantics(excluding: showLaunchOverlay, child: ExcludeFocus(
+                excluding: showLaunchOverlay,
+                child: FocusScope(child: Material(
+                  color: surface,
+                  child: gameDetails(selected, onClose: dismissDetails, quality: quality, landscape: landscapeDetails),
+                )),
               )),
             ),
           ],
@@ -992,7 +1074,7 @@ class _EchoScreenState extends State<EchoScreen>
               child: originOverlay(originExpanded,
                 trailingCard: window.roomy || window.compactLandscape),
             ),
-          if (launching != null) Positioned.fromRect(
+          if (showLaunchOverlay) Positioned.fromRect(
             rect: region,
             child: Actions(
               actions: <Type, Action<Intent>>{
@@ -1205,7 +1287,8 @@ class _EchoScreenState extends State<EchoScreen>
     final filtered = filteredGames();
     final largeText = androidLayout && MediaQuery.textScalerOf(context).scale(14) > 21;
     final showHero = !largeText && !compactLandscape && !wide && (androidLayout || page == EchoPage.library) && !showingFavourites && search.text.trim().isEmpty && games.isNotEmpty;
-    final featured = games.firstWhere((g) => recent.isNotEmpty && g.id == recent.first, orElse: () => games.isEmpty ? const Game('', '', null, null) : games.first);
+    final order = browserRecent;
+    final featured = games.firstWhere((g) => order.isNotEmpty && g.id == order.first, orElse: () => games.isEmpty ? const Game('', '', null, null) : games.first);
     return CustomScrollView(
       controller: androidLayout ? libraryScroll : null,
       key: androidLayout ? const PageStorageKey('android-library') : null,
@@ -1225,15 +1308,26 @@ class _EchoScreenState extends State<EchoScreen>
           ],
         ),
       )),
-      if (showHero) SliverToBoxAdapter(child: Padding(
-        padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 26),
-        child: HeroBanner(game: featured, demo: demo, useLaunchLabel: androidLayout, onPlay: busy ? null : () => play(featured), onDetails: () => detail(featured),
-          recentlyPlayed: recent.contains(featured.id)),
+      if (androidLayout || showHero) SliverToBoxAdapter(child: AnimatedSize(
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
+        alignment: Alignment.topCenter,
+        curve: androidExpandCurve,
+        child: showHero ? Padding(
+          padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 26),
+          child: HeroBanner(
+            game: featured, demo: demo, useLaunchLabel: androidLayout,
+            artworkKey: androidLayout ? featuredArtworkKey : null,
+            onPlay: busy ? null : () => playFromLibrary(featured, featuredArtworkKey),
+            onDetails: () => detail(featured, artwork: featuredArtworkKey),
+            recentlyPlayed: order.contains(featured.id),
+          ),
+        ) : const SizedBox.shrink(),
       )),
       SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
         child: Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(showingFavourites ? (androidLayout ? 'Saved games' : 'Favourites') : 'All games',
+            Text(androidLayout && searchActive ? 'Search results'
+                : showingFavourites ? (androidLayout ? 'Saved games' : 'Favourites') : 'All games',
                 style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
             const SizedBox(height: 3),
             Text('${filtered.length} ${filtered.length == 1 ? 'game' : 'games'}${!demo && status != 'Online' && library != null ? ' · Saved offline' : ''}',
@@ -1241,7 +1335,10 @@ class _EchoScreenState extends State<EchoScreen>
           ])),
           PopupMenuButton<SortMode>(
             tooltip: 'Sort games', initialValue: sort,
-            onSelected: (v) => setState(() => sort = v),
+            onSelected: (v) => setState(() {
+              sort = v;
+              libraryRecent = List.of(recent);
+            }),
             itemBuilder: (_) => const [
               PopupMenuItem(value: SortMode.recent, child: Text('Recently played')),
               PopupMenuItem(value: SortMode.alphabetical, child: Text('A–Z')),
@@ -1269,10 +1366,11 @@ class _EchoScreenState extends State<EchoScreen>
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 28),
         sliver: SliverGrid(delegate: SliverChildBuilderDelegate((context, i) {
           final game = filtered[i];
+          final artwork = androidLayout ? artworkKeyFor(game) : null;
           return GameCard(key: ValueKey(game.id), game: game, favourite: favourites.contains(game.id),
-              focusNode: androidLayout ? gameCardFocus(game.id) : null,
-              onDetails: () => detail(game), onFavorite: () => toggleFavorite(game),
-              onPlay: busy ? null : () => play(game));
+              artworkKey: artwork, focusNode: androidLayout ? gameCardFocus(game.id) : null,
+              onDetails: () => detail(game, artwork: artwork), onFavorite: () => toggleFavorite(game),
+              onPlay: busy ? null : () => playFromLibrary(game, artwork));
         }, childCount: filtered.length, findChildIndexCallback: (key) {
           final index = filtered.indexWhere((game) => ValueKey(game.id) == key);
           return index < 0 ? null : index;
@@ -1521,13 +1619,14 @@ class HeroBanner extends StatelessWidget {
   final bool demo, recentlyPlayed, useLaunchLabel;
   final VoidCallback? onPlay;
   final VoidCallback onDetails;
-  const HeroBanner({super.key, required this.game, required this.demo, required this.onPlay, required this.onDetails, required this.recentlyPlayed, this.useLaunchLabel = false});
+  final GlobalKey? artworkKey;
+  const HeroBanner({super.key, required this.game, required this.demo, required this.onPlay, required this.onDetails, required this.recentlyPlayed, this.useLaunchLabel = false, this.artworkKey});
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
     final wide = c.maxWidth > 580;
     return SizedBox(height: wide ? 310 : 272, child: ClipRRect(borderRadius: BorderRadius.circular(17),
       child: Stack(fit: StackFit.expand, children: [
-        GameArtwork(game: game),
+        GameArtwork(key: artworkKey, game: game),
         DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
           begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
           end: wide ? Alignment.centerRight : Alignment.topCenter,
@@ -1556,16 +1655,17 @@ class HeroBanner extends StatelessWidget {
 class GameCard extends StatelessWidget {
   final Game game;
   final FocusNode? focusNode;
+  final GlobalKey? artworkKey;
   final bool favourite;
   final VoidCallback onDetails, onFavorite;
   final VoidCallback? onPlay;
-  const GameCard({super.key, required this.game, required this.favourite, required this.onDetails, required this.onFavorite, required this.onPlay, this.focusNode});
+  const GameCard({super.key, required this.game, required this.favourite, required this.onDetails, required this.onFavorite, required this.onPlay, this.focusNode, this.artworkKey});
   @override
   Widget build(BuildContext context) => Material(
     color: surface, borderRadius: BorderRadius.circular(13), clipBehavior: Clip.antiAlias,
     child: InkWell(onTap: onDetails, focusNode: focusNode, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(child: Stack(fit: StackFit.expand, children: [
-        GameArtwork(game: game),
+        GameArtwork(key: artworkKey, game: game),
         const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0x000d1018), Color(0x770d1018)], begin: Alignment.topCenter, end: Alignment.bottomCenter))),
         Positioned(top: 6, right: 6, child: IconButton.filledTonal(
           tooltip: favourite ? 'Remove favourite' : 'Add favourite', onPressed: onFavorite,

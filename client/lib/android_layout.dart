@@ -80,13 +80,11 @@ class AndroidBubbleTransition extends StatelessWidget {
     required this.animation,
     required this.alignment,
     required this.child,
-    this.fullscreen = false,
   });
 
   final Animation<double> animation;
   final Alignment alignment;
   final Widget child;
-  final bool fullscreen;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -96,12 +94,11 @@ class AndroidBubbleTransition extends StatelessWidget {
           final reveal = androidExpandCurve.transform(animation.value);
           return Transform.scale(
             alignment: alignment,
-            scale: fullscreen ? 1.0 : lerpDouble(.12, 1, reveal)!,
+            scale: lerpDouble(.12, 1, reveal)!,
             child: Opacity(
               opacity: reveal,
               child: ClipRRect(
-                borderRadius:
-                    BorderRadius.circular(fullscreen ? 0 : androidBubbleRadius),
+                borderRadius: BorderRadius.circular(androidBubbleRadius),
                 child: child,
               ),
             ),
@@ -125,14 +122,13 @@ class AndroidSettingsPanel extends StatelessWidget {
     return SafeArea(
       child: LayoutBuilder(builder: (context, limits) {
         final window = AndroidWindow(limits.biggest, media);
-        final fullscreen = window.fullScreenSettings;
-        final panel =
-            fullscreen ? window.trailing : androidBubbleBounds(window.trailing);
+        final panel = androidBubbleBounds(window.trailing,
+            maxWidth: window.fullScreenSettings ? double.infinity : 480);
         return Stack(children: [
           Positioned.fill(
               child: GestureDetector(
             excludeFromSemantics: true,
-            onTap: fullscreen ? null : () => Navigator.of(context).pop(),
+            onTap: () => Navigator.of(context).pop(),
             child: const ColoredBox(color: Color(0x66000000)),
           )),
           Positioned.fromRect(
@@ -140,7 +136,6 @@ class AndroidSettingsPanel extends StatelessWidget {
             child: AndroidBubbleTransition(
               animation: animation,
               alignment: Alignment.topRight,
-              fullscreen: fullscreen,
               child: child,
             ),
           ),
@@ -148,4 +143,63 @@ class AndroidSettingsPanel extends StatelessWidget {
       }),
     );
   }
+}
+
+/// Morph the selected artwork into the details surface while keeping the
+/// details subtree laid out at its final size throughout the transition.
+class AndroidGameBubble extends StatelessWidget {
+  const AndroidGameBubble({
+    super.key,
+    required this.animation,
+    required this.source,
+    required this.destination,
+    required this.artwork,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Rect? source;
+  final Rect destination;
+  final Widget artwork;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (context, child) {
+          final progress = androidExpandCurve.transform(animation.value);
+          final bounds =
+              Rect.lerp(source ?? destination, destination, progress)!;
+          final detailsOpacity = source == null
+              ? progress
+              : const Interval(.25, .9).transform(progress);
+          return Positioned.fromRect(
+            rect: bounds,
+            child: ClipRRect(
+              key: const ValueKey('game-details-bubble'),
+              borderRadius: BorderRadius.circular(
+                lerpDouble(12, androidBubbleRadius, progress)!,
+              ),
+              child: Stack(fit: StackFit.expand, children: [
+                if (source != null && detailsOpacity < 1) artwork,
+                IgnorePointer(
+                  ignoring: progress < 1,
+                  child: Opacity(
+                    opacity: detailsOpacity,
+                    child: OverflowBox(
+                      alignment: Alignment.topLeft,
+                      minWidth: destination.width,
+                      maxWidth: destination.width,
+                      minHeight: destination.height,
+                      maxHeight: destination.height,
+                      child: child,
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          );
+        },
+      );
 }

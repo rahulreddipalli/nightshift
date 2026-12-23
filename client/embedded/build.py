@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 from settings_integration import patch_settings
 from host_integration import patch_hosts
 from game_profiles import patch_game_profiles
+from launch_integration import patch_launch
 from branding import patch_branding
 
 CLIENT = pathlib.Path(__file__).resolve().parents[1]
@@ -165,6 +166,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     patch_settings(artemis)
     patch_hosts(artemis)
     patch_game_profiles(artemis)
+    patch_launch(artemis)
 
 
 def main() -> None:

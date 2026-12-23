@@ -23,7 +23,7 @@ class HostApi {
   Future<Map<String, dynamic>> get(String path) async => throw UnsupportedError('Demo only');
 }
 Future<void> wake(HostSettings s) async => throw UnsupportedError('Demo only');
-Future<void> launchStream(HostSettings s, Library lib, Game game) async =>
+Future<bool> launchStream(HostSettings s, Library lib, Game game) async =>
     throw UnsupportedError('Demo only');
 Future<void> openStreamingClient(HostSettings s) async => throw UnsupportedError('Demo only');
 

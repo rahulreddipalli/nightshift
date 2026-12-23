@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:nightshift/main.dart';
+import 'package:nightshift/artwork.dart';
 import 'package:nightshift/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +47,8 @@ void main() {
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Launch').last);
+    await tester.pump();
+    expect(find.text('Waking PC…'), findsOneWidget);
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
@@ -60,7 +63,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Return to library'));
     await tester.pumpAndSettle();
-    expect(find.text('Details'), findsOneWidget);
+    expect(find.byKey(const ValueKey('game-details-bubble')), findsOneWidget);
+    expect(find.text('3840 × 2160 · 60 Hz · 50 Mbps'), findsOneWidget);
   });
 
   testWidgets('Android opens Settings and Origins from the library and filters favourites', (tester) async {
@@ -125,7 +129,7 @@ void main() {
     expect(find.byType(EchoBrand), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    expect(tester.getRect(find.byType(AppBar)), const Rect.fromLTWH(0, 0, 820, 56));
+    expect(tester.getRect(find.byType(AppBar)), const Rect.fromLTWH(16, 12, 788, 56));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final game = find.widgetWithText(GameCard, 'Afterlight');
@@ -172,7 +176,7 @@ void main() {
 
     tester.view.physicalSize = const Size(820, 380);
     await tester.pumpAndSettle();
-    expect(tester.getRect(toolbar), const Rect.fromLTWH(0, 0, 820, 56));
+    expect(tester.getRect(toolbar), const Rect.fromLTWH(16, 12, 788, 56));
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(gameOptions, findsOneWidget);
@@ -211,18 +215,99 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
+    final heroArt = find.descendant(of: find.byType(HeroBanner), matching: find.byType(GameArtwork));
+    final source = tester.getRect(heroArt);
     await tester.tap(find.text('Details'));
     await tester.pump();
 
     final bubble = find.byKey(const ValueKey('game-details-bubble'));
-    final actions = find.text('Adjust per game settings');
-    final initialWidth = tester.getRect(actions).width;
+    expect(tester.getRect(bubble), source);
     await tester.pump(const Duration(milliseconds: 260));
     expect(tester.getRect(bubble), const Rect.fromLTRB(16, 12, 414, 784));
-    expect(tester.getRect(actions).width, greaterThan(initialWidth));
     await tester.tap(find.byTooltip('Close game details'));
     await tester.pumpAndSettle();
     expect(bubble, findsNothing);
+  });
+
+  testWidgets('Grid details open and reverse toward each selected card', (tester) async {
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    final bubble = find.byKey(const ValueKey('game-details-bubble'));
+    for (var index = 0; index < 2; index++) {
+      final card = find.byType(GameCard).at(index);
+      final art = find.descendant(of: card, matching: find.byType(GameArtwork));
+      final source = tester.getRect(art);
+      await tester.tap(card);
+      await tester.pump();
+      expect(tester.getRect(bubble), source);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Close game details'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 255));
+      expect((tester.getCenter(bubble) - source.center).distance, lessThan(45));
+      await tester.pumpAndSettle();
+      expect(bubble, findsNothing);
+    }
+  });
+
+  testWidgets('A wake timeout can be retried or cancelled inside the same game', (tester) async {
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Demo Origin'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pair demo Origin'));
+    await tester.pumpAndSettle();
+    final timeout = find.text('Simulate a wake timeout');
+    await tester.ensureVisible(timeout);
+    await tester.tap(timeout);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back to library'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch'));
+    await tester.pump();
+    expect(find.text('Waking PC…'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(find.text('Demo Origin did not wake.'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(find.text('Waking PC…'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(find.text('Launch'), findsOneWidget);
+    expect(find.byKey(const ValueKey('game-details-bubble')), findsOneWidget);
+  });
+
+  testWidgets('A completed launch keeps grid order until Recently played is reapplied', (tester) async {
+    tester.view.physicalSize = const Size(1024, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    final cards = find.byType(GameCard);
+    final original = tester.widgetList<GameCard>(cards).map((card) => card.game.id).toList();
+    await tester.tap(cards.at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch'));
+    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Return to library'));
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<GameCard>(cards).map((card) => card.game.id).toList(), original);
+    await tester.tap(find.byTooltip('Close game details'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Sort games'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recently played'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<GameCard>(cards.first).game.id, original[1]);
   });
 
   testWidgets('Book hinge separates the library and details; tabletop keeps a single pane', (tester) async {
@@ -254,6 +339,13 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+    final bubble = find.byKey(const ValueKey('game-details-bubble'));
+    expect(tester.getRect(bubble).right, lessThan(410));
+    await tester.tap(find.byTooltip('Close game details'));
+    await tester.pumpAndSettle();
+
     fold.value = const DisplayFeature(
       bounds: Rect.fromLTWH(0, 350, 840, 20),
       type: DisplayFeatureType.fold, state: DisplayFeatureState.postureHalfOpened,
@@ -261,6 +353,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getRect(library).bottom, lessThanOrEqualTo(350));
     expect(find.text('Adjust per game settings'), findsNothing);
+  });
+
+  testWidgets('Reduced motion opens details and Settings at their final bounds immediately', (tester) async {
+    tester.view.physicalSize = const Size(820, 380);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: true),
+      child: child!,
+    ), home: const EchoScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pump();
+    expect(tester.getRect(find.byType(AppBar)), const Rect.fromLTWH(16, 12, 788, 56));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pump();
+    expect(tester.getRect(find.byKey(const ValueKey('game-details-bubble'))),
+        const Rect.fromLTRB(16, 12, 804, 364));
   });
 
   testWidgets('Large text fits a narrow split-screen window', (tester) async {

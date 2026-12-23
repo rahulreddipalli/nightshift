@@ -172,14 +172,14 @@ class HostApi {
   }
 }
 
-Future<void> launchStream(HostSettings s, Library lib, Game game) async {
+Future<bool> launchStream(HostSettings s, Library lib, Game game) async {
   if (Platform.isAndroid) {
-    await const MethodChannel('nightshift/stream').invokeMethod('launch', {
+    final outcome = await const MethodChannel('nightshift/stream').invokeMethod<String>('launch', {
       'hostName': lib.hostName, 'hostUuid': lib.hostUuid,
       'gameName': game.name, 'gameUuid': game.uuid, 'gameId': game.nativeId, 'hdr': game.hdr,
       'profile': gameProfileId(lib.hostUuid, game.id),
     });
-    return;
+    return outcome == 'connected';
   }
   if (Platform.isWindows) {
     if (game.name.startsWith('-') || lib.hostAddress.startsWith('-')) {
@@ -190,7 +190,7 @@ Future<void> launchStream(HostSettings s, Library lib, Game game) async {
     }
     await Process.start(s.desktopExe, ['stream', lib.hostAddress, game.name],
         runInShell: false, mode: ProcessStartMode.detached);
-    return;
+    return true;
   }
   throw UnsupportedError('Use the Android or Windows build.');
 }

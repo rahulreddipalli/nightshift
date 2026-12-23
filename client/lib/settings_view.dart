@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'android_layout.dart';
 
 typedef SettingsRows = List<Map<String, dynamic>>;
 typedef SettingWrite = Future<bool> Function(String key, Object value);
@@ -39,7 +40,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
   SettingsRows pages = [];
   String? category, error;
   bool advanced = false, loading = true, saving = false;
-  final ScrollController scroll = ScrollController();
+  final menuPositions = PageStorageBucket();
+  bool navigatingBack = false;
   @override void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
@@ -47,7 +49,6 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
   }
   @override void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    scroll.dispose();
     super.dispose();
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -61,11 +62,16 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
       if (mounted) setState(() { error = 'Could not load streaming preferences.'; loading = false; });
     }
   }
-  void open(String? id, {bool advancedPage = false}) {
-    setState(() { category = id; advanced = advancedPage; error = null; });
-    if (scroll.hasClients) scroll.jumpTo(0);
+  void open(String? id, {bool advancedPage = false, bool backwards = false}) {
+    setState(() {
+      category = id;
+      advanced = advancedPage;
+      navigatingBack = backwards;
+      error = null;
+    });
   }
-  void back() => advanced ? open(category) : open(null);
+
+  void back() => open(advanced ? category : null, backwards: true);
   Future<bool> mutate(Future<SettingsRows> Function() operation) async {
     if (saving) return false;
     setState(() { saving = true; error = null; });
@@ -116,7 +122,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic']);
     final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
     final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
-    final content = ListView(controller: scroll, padding: EdgeInsets.fromLTRB(20, widget.useToolbar ? 12 : 4, 20, 28),
+    final menu = (category, advanced);
+    final content = ListView(key: PageStorageKey(menu), primary: false, padding: EdgeInsets.fromLTRB(20, widget.useToolbar ? 12 : 4, 20, 28),
         children: [
           if (!widget.useToolbar) ...[
             Row(children: [
@@ -219,7 +226,28 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
           ],
         ),
-        body: SafeArea(child: content),
+        body: SafeArea(child: PageStorage(
+          bucket: menuPositions,
+          child: ClipRect(child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [
+              for (final old in previous)
+                IgnorePointer(child: ExcludeFocus(child: ExcludeSemantics(child: old))),
+              if (current != null) current,
+            ]),
+            transitionBuilder: (child, animation) {
+              final incoming = child.key == PageStorageKey(menu);
+              final direction = (navigatingBack ? -1.0 : 1.0) * (incoming ? 1 : -1);
+              return FadeTransition(opacity: animation, child: SlideTransition(
+                position: Tween(begin: Offset(direction * .055, 0), end: Offset.zero).animate(animation),
+                child: child,
+              ));
+            },
+            child: content,
+          )),
+        )),
       )) : content,
     );
   }

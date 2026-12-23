@@ -1,4 +1,4 @@
-"""Patch only the native global settings presentation, not its preference logic."""
+"""Patch the native settings presentation and Echo defaults."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +12,24 @@ def once(text: str, old: str, new: str) -> str:
     if text.count(old) != 1:
         raise ValueError(f"Upstream settings changed: expected one {old!r}")
     return text.replace(old, new, 1)
+
+
+def patch_stream_defaults(main: Path) -> None:
+    java = main / "java/com/limelight/preferences/PreferenceConfiguration.java"
+    xml = main / "res/xml/preferences.xml"
+    config, preferences = java.read_text(), xml.read_text()
+    for constant, key in (
+        ("DEFAULT_USE_VIRTUAL_DISPLAY", "checkbox_use_virtual_display"),
+        ("DEFAULT_ENABLE_PIP", "checkbox_enable_pip"),
+    ):
+        config = once(config, f"{constant} = false;", f"{constant} = true;")
+        attr = f'android:key="{key}"'
+        start = preferences.rfind("<CheckBoxPreference", 0, preferences.index(attr))
+        end = preferences.index("/>", preferences.index(attr)) + 2
+        element = preferences[start:end]
+        preferences = once(preferences, element, once(element, 'android:defaultValue="false"', 'android:defaultValue="true"'))
+    java.write_text(config)
+    xml.write_text(preferences)
 
 
 def patch_settings(artemis: Path) -> None:
@@ -138,6 +156,7 @@ def patch_settings(artemis: Path) -> None:
     slider.write_text(source)
 
     xml = main / "res/xml/preferences.xml"
+    patch_stream_defaults(main)
     generate_routes(xml, java / "EchoSettingsPages.java")
     # Verify the exact Java routes assembled into the app before Gradle builds.
     with tempfile.TemporaryDirectory() as out:

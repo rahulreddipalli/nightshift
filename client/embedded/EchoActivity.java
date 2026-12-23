@@ -31,6 +31,7 @@ public class EchoActivity extends FlutterFragmentActivity {
         super.onPause();
     }
     @Override protected void onDestroy() {
+        EchoLaunch.dispose(this);
         if (origins != null) origins.close();
         super.onDestroy();
     }
@@ -75,8 +76,12 @@ public class EchoActivity extends FlutterFragmentActivity {
                                 intent.putExtra(com.limelight.preferences.EchoGameProfile.EXTRA, profile);
                             // Release the discovery poller before ShortcutTrampoline takes over.
                             origins.releaseForStream();
-                            startActivity(intent);
-                            result.success(null);
+                            if (!EchoLaunch.begin(this, intent, result)) return;
+                            try {
+                                startActivity(intent);
+                            } catch (RuntimeException error) {
+                                EchoLaunch.report(intent, "failed", "Could not open the streaming player.");
+                            }
                             return;
                         default:
                             result.notImplemented();

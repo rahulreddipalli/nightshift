@@ -132,6 +132,11 @@ void main() {
     expect(find.text('Advanced settings'), findsOneWidget);
     expect(tester.getSize(find.byType(AppBar)).width, 388);
     expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, offset);
+    await tester.tap(find.byTooltip('Back to category'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced settings'));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, offset);
   });
 
   testWidgets('Resolution presets and custom selection are inline', (tester) async {
@@ -151,6 +156,12 @@ void main() {
     await tester.tap(find.text('Custom resolution'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField),'5120x2160');
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(820, 380);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, '5120x2160');
     await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();
     expect(writes.last,['edit_diy_w_h','5120x2160']);
