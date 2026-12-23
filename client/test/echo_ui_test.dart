@@ -83,10 +83,11 @@ void main() {
     await tester.tap(card);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Origins'), findsNothing);
+    final origin = find.byKey(const ValueKey('origin-bubble'));
+    final expandingHeight = tester.getSize(origin).height;
     await tester.pumpAndSettle();
     expect(find.text('Origins'), findsOneWidget);
-    final origin = find.byKey(const ValueKey('origin-bubble'));
+    expect(tester.getSize(origin).height, greaterThan(expandingHeight));
     final tabletBounds = tester.getRect(origin);
     expect(tabletBounds.top, greaterThan(0));
     expect(tabletBounds.bottom, lessThan(600));
@@ -150,9 +151,14 @@ void main() {
     expect(gearPosition.dx, greaterThan(960));
     await tester.tap(find.widgetWithText(GameCard, 'Afterlight'));
     await tester.pumpAndSettle();
+    final details = find.byKey(const ValueKey('game-details-bubble'));
+    expect(tester.getRect(details), const Rect.fromLTRB(16, 12, 1008, 684));
+    await tester.tap(find.byTooltip('Close game details'));
+    await tester.pumpAndSettle();
     expect(tester.getCenter(settingsGear), gearPosition);
+    await tester.tap(find.widgetWithText(GameCard, 'Afterlight'));
+    await tester.pumpAndSettle();
     final gameOptions = find.text('Adjust per game settings');
-    expect(tester.getCenter(gameOptions).dx, greaterThan(600));
     await tester.tap(gameOptions);
     await tester.pumpAndSettle();
     final toolbar = find.widgetWithText(AppBar, 'Afterlight settings');
@@ -196,6 +202,27 @@ void main() {
     expect(tester.getRect(origin), const Rect.fromLTRB(16, 12, 414, 784));
     final shape = tester.widget<Material>(origin).shape! as RoundedRectangleBorder;
     expect(shape.borderRadius, BorderRadius.circular(22));
+  });
+
+  testWidgets('Game details use the Settings expansion time and remain inset', (tester) async {
+    tester.view.physicalSize = const Size(430, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Details'));
+    await tester.pump();
+
+    final bubble = find.byKey(const ValueKey('game-details-bubble'));
+    final actions = find.text('Adjust per game settings');
+    final initialWidth = tester.getRect(actions).width;
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(tester.getRect(bubble), const Rect.fromLTRB(16, 12, 414, 784));
+    expect(tester.getRect(actions).width, greaterThan(initialWidth));
+    await tester.tap(find.byTooltip('Close game details'));
+    await tester.pumpAndSettle();
+    expect(bubble, findsNothing);
   });
 
   testWidgets('Book hinge separates the library and details; tabletop keeps a single pane', (tester) async {

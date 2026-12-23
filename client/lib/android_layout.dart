@@ -53,32 +53,62 @@ class AndroidWindow {
   bool get fullScreenSettings =>
       compactLandscape && secondary == null && !separatedHorizontally;
   Rect get trailing => secondary ?? primary;
-
-  Rect get libraryPane {
-    if (secondary != null) return primary;
-    final detailWidth = (primary.width * .42).clamp(320.0, 480.0).toDouble();
-    return Rect.fromLTRB(
-        primary.left, primary.top, primary.right - detailWidth, primary.bottom);
-  }
-
-  Rect get detailsPane =>
-      secondary ??
-      Rect.fromLTRB(
-          libraryPane.right, primary.top, primary.right, primary.bottom);
 }
 
 /// The right-aligned panel fits inside a single safe pane in every posture.
-Rect androidBubbleBounds(Rect pane) {
+Rect androidBubbleBounds(Rect pane, {double maxWidth = 480}) {
   final horizontalInset = math.min(16.0, pane.width / 4);
   final topInset = math.min(12.0, pane.height / 4);
   final bottomInset = math.min(16.0, pane.height / 4);
   final right = pane.right - horizontalInset;
-  final width = math.min(pane.width - 2 * horizontalInset, 480.0);
+  final width = math.min(pane.width - 2 * horizontalInset, maxWidth);
   return Rect.fromLTRB(
       right - width, pane.top + topInset, right, pane.bottom - bottomInset);
 }
 
 const androidBubbleRadius = 22.0;
+const androidExpandCurve = Curves.easeOutCubic;
+
+Duration androidExpandDuration(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 260);
+
+class AndroidBubbleTransition extends StatelessWidget {
+  const AndroidBubbleTransition({
+    super.key,
+    required this.animation,
+    required this.alignment,
+    required this.child,
+    this.fullscreen = false,
+  });
+
+  final Animation<double> animation;
+  final Alignment alignment;
+  final Widget child;
+  final bool fullscreen;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (context, child) {
+          final reveal = androidExpandCurve.transform(animation.value);
+          return Transform.scale(
+            alignment: alignment,
+            scale: fullscreen ? 1.0 : lerpDouble(.12, 1, reveal)!,
+            child: Opacity(
+              opacity: reveal,
+              child: ClipRRect(
+                borderRadius:
+                    BorderRadius.circular(fullscreen ? 0 : androidBubbleRadius),
+                child: child,
+              ),
+            ),
+          );
+        },
+      );
+}
 
 /// Keep the settings subtree at the same position in the widget tree on resize.
 /// The route owns focus and Back while the bounds adapt independently.
@@ -107,24 +137,11 @@ class AndroidSettingsPanel extends StatelessWidget {
           )),
           Positioned.fromRect(
             rect: panel,
-            child: AnimatedBuilder(
+            child: AndroidBubbleTransition(
               animation: animation,
+              alignment: Alignment.topRight,
+              fullscreen: fullscreen,
               child: child,
-              builder: (context, child) {
-                final reveal = Curves.easeOutCubic.transform(animation.value);
-                return Transform.scale(
-                  alignment: Alignment.topRight,
-                  scale: fullscreen ? 1.0 : lerpDouble(.12, 1, reveal)!,
-                  child: Opacity(
-                    opacity: reveal,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                          fullscreen ? 0 : androidBubbleRadius),
-                      child: child,
-                    ),
-                  ),
-                );
-              },
             ),
           ),
         ]);

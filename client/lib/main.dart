@@ -70,7 +70,8 @@ class EchoScreen extends StatefulWidget {
   @override
   State<EchoScreen> createState() => _EchoScreenState();
 }
-class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
+class _EchoScreenState extends State<EchoScreen>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final storage = Storage();
   final search = TextEditingController();
   HostSettings settings = const HostSettings();
@@ -83,6 +84,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   String? error;
   Game? launching, demoRetry;
   String? detailGameId;
+  late final detailAnimation = AnimationController(vsync: this);
   bool detailsDismissed = false;
   bool settingsOpen = false;
   FocusNode? returnFocus;
@@ -130,6 +132,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     search.dispose();
+    detailAnimation.dispose();
     libraryScroll.dispose();
     for (final node in gameFocus.values) {
       node.dispose();
@@ -667,6 +670,18 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   }
 
   void dismissDetails() {
+    if (detailGameId != null) {
+      if (detailAnimation.status == AnimationStatus.reverse) return;
+      final closingId = detailGameId;
+      detailAnimation.animateBack(0, duration: androidExpandDuration(context)).then((_) {
+        if (mounted && detailGameId == closingId) clearDetails();
+      });
+    } else {
+      clearDetails();
+    }
+  }
+
+  void clearDetails() {
     setState(() {
       detailGameId = null;
       detailQuality = null;
@@ -684,6 +699,8 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         detailQuality = null;
         detailsDismissed = false;
       });
+      detailAnimation.value = 0;
+      detailAnimation.animateTo(1, duration: androidExpandDuration(context));
       return;
     }
     await showModalBottomSheet<void>(
@@ -855,15 +872,13 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       final visible = filteredGames();
       final selected = games.where((game) => game.id == detailGameId).firstOrNull ??
           (window.secondary != null && !detailsDismissed ? visible.firstOrNull : null);
-      final sideBySide = window.secondary != null || (window.roomy && selected != null);
-      final modalDetails = !window.roomy && selected != null;
+      final sideBySide = window.secondary != null;
+      final modalDetails = detailGameId != null && selected?.id == detailGameId;
       final covered = launching != null || originExpanded || modalDetails;
       final region = window.trailing;
-      final landscapeDetails = window.compactLandscape && region.width >= 520;
-      final detailWidth = landscapeDetails ? region.width.clamp(0.0, 720.0).toDouble() : region.width;
-      final detailsRect = sideBySide ? window.detailsPane : Rect.fromLTWH(
-        region.center.dx - detailWidth / 2, region.top, detailWidth, region.height,
-      );
+      final detailBubble = androidBubbleBounds(region, maxWidth: double.infinity);
+      final landscapeDetails = detailBubble.width >= 520 &&
+          detailBubble.width > detailBubble.height;
 
       Future<String>? quality;
       if (selected != null) {
@@ -894,7 +909,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           child: Stack(children: [
           Positioned.fromRect(
             key: const ValueKey('library-pane'),
-            rect: sideBySide ? window.libraryPane : window.primary,
+            rect: window.primary,
             child: IgnorePointer(ignoring: covered, child: ExcludeSemantics(excluding: covered, child: ExcludeFocus(
               excluding: covered,
               child: Column(children: [
@@ -920,42 +935,50 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
               ]),
             ))),
           ),
-          if (modalDetails) Positioned.fill(child: GestureDetector(
-            excludeFromSemantics: true, onTap: dismissDetails,
-            child: const ColoredBox(color: Color(0x88000000)),
-          )),
-          if (selected != null || window.secondary != null)
+          if (sideBySide && !modalDetails)
             Positioned.fromRect(
               key: const ValueKey('details-pane'),
-              rect: detailsRect,
-              child: Align(
-                alignment: modalDetails && !landscapeDetails ? Alignment.bottomCenter : Alignment.center,
-                child: ExcludeSemantics(excluding: originExpanded || launching != null,
-                child: ExcludeFocus(excluding: originExpanded || launching != null, child: FocusScope(child: Material(
-                  color: surface,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(modalDetails ? 20 : 0),
-                    side: sideBySide && window.secondary == null
-                        ? const BorderSide(color: edge) : BorderSide.none,
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(mainAxisSize: modalDetails && !landscapeDetails ? MainAxisSize.min : MainAxisSize.max, children: [
-                    if (sideBySide) const SizedBox(height: 64),
-                    if (selected == null)
-                      const Expanded(child: Center(child: Text('Select a game')))
-                    else if (modalDetails && !landscapeDetails)
-                      Flexible(child: Align(alignment: Alignment.bottomCenter, child: gameDetails(
-                        selected, onClose: dismissDetails, quality: quality,
-                      )))
-                    else Expanded(child: gameDetails(
-                      selected, onClose: dismissDetails, quality: quality,
-                      landscape: landscapeDetails,
-                      bottomPadding: sideBySide ? originCardHeight + originCardBottom : 0,
-                    )),
-                  ]),
-                ))),
+              rect: region,
+              child: ExcludeSemantics(excluding: originExpanded || launching != null,
+                child: ExcludeFocus(excluding: originExpanded || launching != null, child: Column(children: [
+                  const SizedBox(height: 64),
+                  if (selected == null)
+                    const Expanded(child: Center(child: Text('Select a game')))
+                  else Expanded(child: gameDetails(
+                    selected, onClose: dismissDetails, quality: quality,
+                    bottomPadding: originCardHeight + originCardBottom,
+                  )),
+                ])),
+              ),
+            ),
+          if (modalDetails) ...[
+            Positioned.fill(child: AnimatedBuilder(
+              animation: detailAnimation,
+              child: GestureDetector(
+                excludeFromSemantics: true, onTap: dismissDetails,
+                child: const ColoredBox(color: Color(0x88000000)),
+              ),
+              builder: (context, child) => Opacity(
+                opacity: androidExpandCurve.transform(detailAnimation.value),
+                child: child,
+              ),
+            )),
+            Positioned.fromRect(
+              key: const ValueKey('game-details-bubble'),
+              rect: detailBubble,
+              child: ExcludeSemantics(excluding: launching != null, child: ExcludeFocus(
+                excluding: launching != null,
+                child: AndroidBubbleTransition(
+                  animation: detailAnimation,
+                  alignment: Alignment.center,
+                  child: FocusScope(child: Material(
+                    color: surface,
+                    child: gameDetails(selected!, onClose: dismissDetails, quality: quality, landscape: landscapeDetails),
+                  )),
+                ),
               )),
             ),
+          ],
           if (!window.compactLandscape && !covered) Positioned(
             top: region.top + 12,
             right: window.viewport.right - region.right + 16,
@@ -1021,8 +1044,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     if (settingsOpen || page == EchoPage.origin) return;
     final profile = game == null ? null : gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
     final focus = FocusManager.instance.primaryFocus;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero : const Duration(milliseconds: 260);
+    final duration = androidExpandDuration(context);
     setState(() => settingsOpen = true);
     await Navigator.of(context).push(PageRouteBuilder<void>(
       opaque: false,
@@ -1086,12 +1108,11 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
 
   Widget originOverlay(bool expanded, {bool trailingCard = false}) =>
       LayoutBuilder(builder: (context, constraints) {
-    final animationDuration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero : const Duration(milliseconds: 320);
+    final animationDuration = androidExpandDuration(context);
     return TweenAnimationBuilder<double>(
       tween: Tween(end: expanded ? 1 : 0),
       duration: animationDuration,
-      curve: Curves.easeInOutCubic,
+      curve: androidExpandCurve,
       builder: (context, progress, _) {
         final viewport = Offset.zero & constraints.biggest;
         final cardWidth = (viewport.width - 40).clamp(0.0, trailingCard ? 340.0 : viewport.width).toDouble();
