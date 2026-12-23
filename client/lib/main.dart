@@ -820,11 +820,9 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget gameDetails(Game game, {
     required VoidCallback onClose,
-    String? quality,
     bool closeOnAction = false,
   }) {
     final title = demoTitle(game);
-    final pending = androidLayout && launching?.id == game.id;
     final buttons = Wrap(spacing: 10, runSpacing: 8, children: [
       FilledButton.icon(
         onPressed: busy ? null : () {
@@ -845,29 +843,21 @@ class _EchoScreenState extends State<EchoScreen>
     ]);
     return Align(
       alignment: Alignment.topCenter,
-      heightFactor: androidLayout ? null : 1,
+      heightFactor: 1,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
         child: SingleChildScrollView(
           key: PageStorageKey('game-details-${game.id}'),
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (!androidLayout) ...[
-              Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(
-                color: edge, borderRadius: BorderRadius.circular(3)))),
-              const SizedBox(height: 12),
-              ClipRRect(borderRadius: BorderRadius.circular(14),
-                child: AspectRatio(aspectRatio: 2.1, child: GameArtwork(game: game))),
-              const SizedBox(height: 12),
-            ],
+            Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(
+              color: edge, borderRadius: BorderRadius.circular(3)))),
+            const SizedBox(height: 12),
+            ClipRRect(borderRadius: BorderRadius.circular(14),
+              child: AspectRatio(aspectRatio: 2.1, child: GameArtwork(game: game))),
+            const SizedBox(height: 12),
             Text(game.name, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -1)),
             Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
-            if (quality != null) Padding(padding: const EdgeInsets.only(top: 6),
-              child: Text(quality, style: const TextStyle(color: secondaryText, fontSize: 13))),
-            if (androidLayout) ...[
-              const SizedBox(height: 12),
-              androidGameActions(game),
-            ],
             if (title != null) ...[
               const SizedBox(height: 12),
               Text(title.description, style: const TextStyle(color: secondaryText, height: 1.4)),
@@ -875,14 +865,15 @@ class _EchoScreenState extends State<EchoScreen>
             if (demo || embeddedStreaming) ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.tune),
-              title: Text(androidLayout ? 'Adjust per game settings' : 'Game Settings'),
+              title: const Text('Game Settings'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: pending ? null : () {
+              onTap: () {
                 if (closeOnAction && embeddedStreaming) onClose();
                 editDemoGame(game);
               },
             ),
-            if (!androidLayout) ...[const SizedBox(height: 12), buttons],
+            const SizedBox(height: 12),
+            buttons,
           ]),
         ),
       ),
@@ -1391,6 +1382,21 @@ class _EchoScreenState extends State<EchoScreen>
         if (!demo) OutlinedButton.icon(onPressed: busy ? null : () => sync(showError: true), icon: const Icon(Icons.sync), label: const Text('Sync library')),
       ]),
     ])),
+    if (demo && androidLayout && demoSession != null) ...[
+      const SizedBox(height: 20),
+      Text('Demo session', style: Theme.of(context).textTheme.titleLarge),
+      Wrap(spacing: 10, runSpacing: 8, children: [
+        OutlinedButton(
+          onPressed: closingDemoGame ? null : toggleDemoConnection,
+          child: Text(demoDisconnected ? 'Simulate reconnect' : 'Simulate disconnect'),
+        ),
+        OutlinedButton(
+          onPressed: demoCloseFails || closingDemoGame
+              ? null : () => setState(() => demoCloseFails = true),
+          child: const Text('Simulate close failure'),
+        ),
+      ]),
+    ],
     if (demo && demoPaired) ...[
       if (!embeddedStreaming) ...[
       const SizedBox(height: 20),
@@ -1479,14 +1485,47 @@ class _EchoScreenState extends State<EchoScreen>
               artwork: GameArtwork(game: game, fit: BoxFit.contain),
               video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
               onExpand: live && !demoDisconnected ? openInlineFullscreen : null,
-              details: gameDetails(
-                game, onClose: clearDetails,
-                quality: format?.summary ??
+              details: androidGameDetails(
+                game, format?.summary ??
                     (snapshot.hasError ? 'Stream settings unavailable' : 'Loading stream settings…'),
               ),
+              description: androidGameDescription(game),
             );
           },
         ),
+      ),
+    );
+  }
+
+  Widget androidGameDetails(Game game, String quality) => SingleChildScrollView(
+    key: PageStorageKey('game-details-${game.id}'),
+    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(game.name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -1)),
+      Text(quality, style: const TextStyle(color: secondaryText, fontSize: 13)),
+      const SizedBox(height: 8),
+      androidGameActions(game),
+      if (demo || embeddedStreaming)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          minTileHeight: 48,
+          title: const Text('Adjust per game settings'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: busy ? null : () => editDemoGame(game),
+        ),
+    ]),
+  );
+
+  Widget? androidGameDescription(Game game) {
+    final title = demoTitle(game);
+    if (title == null) return null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Align(
+        alignment: Alignment.topLeft,
+        heightFactor: 1,
+        child: Text('${title.genre} · ${title.description}', maxLines: 2,
+          overflow: TextOverflow.ellipsis, style: const TextStyle(color: secondaryText)),
       ),
     );
   }
@@ -1525,41 +1564,13 @@ class _EchoScreenState extends State<EchoScreen>
           child: Semantics(liveRegion: true, child: Text(notice,
             style: TextStyle(color: Theme.of(context).colorScheme.error))),
         ),
-      Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-        if (pending && demo)
-          TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel'))
-        else
-          Tooltip(
-            message: 'Back to library',
-            child: TextButton(
-              onPressed: pending || closingDemoGame ? null : clearDetails,
-              child: const Text('Back to library'),
-            ),
-          ),
-        if (live)
-          PopupMenuButton<String>(
-            tooltip: 'Demo session controls',
-            enabled: !closingDemoGame,
-            onSelected: (choice) {
-              switch (choice) {
-                case 'connection':
-                  toggleDemoConnection();
-                case 'close':
-                  unawaited(closeDemoGame());
-                case 'failure':
-                  setState(() => demoCloseFails = true);
-              }
-            },
-            itemBuilder: (_) => [
-              if (!disconnected) const PopupMenuItem(
-                value: 'connection', child: Text('Simulate disconnect')),
-              if (disconnected) const PopupMenuItem(
-                value: 'close', child: Text('Close game')),
-              if (!demoCloseFails) const PopupMenuItem(
-                value: 'failure', child: Text('Simulate close failure')),
-            ],
-          ),
-      ]),
+      if (pending && demo)
+        TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel')),
+      if (disconnected)
+        TextButton(
+          onPressed: closingDemoGame ? null : () => unawaited(closeDemoGame()),
+          child: const Text('Close game'),
+        ),
     ]);
   }
 

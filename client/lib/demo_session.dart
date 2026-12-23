@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import 'android_layout.dart';
 import 'artwork.dart';
@@ -104,6 +105,7 @@ class InlineGamePlayer extends StatelessWidget {
     required this.artwork,
     required this.video,
     required this.details,
+    this.description,
     this.onExpand,
   });
 
@@ -113,67 +115,178 @@ class InlineGamePlayer extends StatelessWidget {
   final Widget artwork;
   final Widget? video;
   final Widget details;
+  final Widget? description;
   final VoidCallback? onExpand;
 
   @override
   Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final duration = reduceMotion ? Duration.zero : transitionDuration;
-    return LayoutBuilder(builder: (context, constraints) {
-      final size = constraints.biggest;
-      final height = math.min(size.width / aspectRatio, size.height * .52);
-      final inline = Rect.fromCenter(
-        center: Offset(size.width / 2, height / 2),
-        width: height * aspectRatio,
-        height: height,
-      );
-      final bounds = Offset.zero & size;
-      return Stack(fit: StackFit.expand, children: [
-        ExcludeSemantics(
-          excluding: fullscreen,
-          child: ExcludeFocus(
-            excluding: fullscreen,
-            child: IgnorePointer(
-              ignoring: fullscreen,
-              child: Padding(
-                  padding: EdgeInsets.only(top: height), child: details),
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : transitionDuration;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: fullscreen ? 1 : 0),
+      duration: duration,
+      curve: Curves.easeInOutCubic,
+      builder: (context, expansion, _) => ClipRect(
+        child: _GamePageLayout(
+          aspectRatio: aspectRatio,
+          expansion: expansion,
+          children: [
+            ExcludeSemantics(
+              excluding: fullscreen,
+              child: ExcludeFocus(
+                excluding: fullscreen,
+                child: IgnorePointer(ignoring: fullscreen, child: details),
+              ),
             ),
-          ),
-        ),
-        AnimatedPositioned.fromRect(
-          duration: duration,
-          curve: Curves.easeInOutCubic,
-          rect: fullscreen ? bounds : inline,
-          child: ClipRect(
-            key: const ValueKey('game-player'),
-            child: Semantics(
-              button: onExpand != null && !fullscreen,
-              label: onExpand != null && !fullscreen ? 'Expand player' : null,
-              child: GestureDetector(
-                onTap: fullscreen ? null : onExpand,
-                behavior: HitTestBehavior.opaque,
-                child: ColoredBox(
-                  color: Colors.black,
-                  child: Stack(fit: StackFit.expand, children: [
-                    if (video != null)
-                      Center(
-                          child: AspectRatio(
-                              aspectRatio: aspectRatio, child: video)),
-                    IgnorePointer(
-                        child: AnimatedOpacity(
-                      duration: duration,
-                      opacity: video == null ? 1 : 0,
-                      child: artwork,
-                    )),
-                  ]),
+            ExcludeSemantics(
+              excluding: fullscreen,
+              child: description ?? const SizedBox.shrink(),
+            ),
+            ClipRect(
+              key: const ValueKey('game-player'),
+              child: Semantics(
+                button: onExpand != null && !fullscreen,
+                label: onExpand != null && !fullscreen ? 'Expand player' : null,
+                child: GestureDetector(
+                  onTap: fullscreen ? null : onExpand,
+                  behavior: HitTestBehavior.opaque,
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: Stack(fit: StackFit.expand, children: [
+                      if (video != null)
+                        Center(
+                            child: AspectRatio(
+                                aspectRatio: aspectRatio, child: video)),
+                      IgnorePointer(
+                          child: AnimatedOpacity(
+                        duration: duration,
+                        opacity: video == null ? 1 : 0,
+                        child: artwork,
+                      )),
+                    ]),
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
-      ]);
-    });
+      ),
+    );
   }
+}
+
+class _GamePageLayout extends MultiChildRenderObjectWidget {
+  const _GamePageLayout({
+    required this.aspectRatio,
+    required this.expansion,
+    required super.children,
+  });
+
+  final double aspectRatio;
+  final double expansion;
+
+  @override
+  _RenderGamePage createRenderObject(BuildContext context) =>
+      _RenderGamePage(aspectRatio, expansion);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderGamePage renderObject) {
+    renderObject.updateGeometry(aspectRatio, expansion);
+  }
+}
+
+class _GamePageParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderGamePage extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _GamePageParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _GamePageParentData> {
+  _RenderGamePage(this._aspectRatio, this._expansion);
+
+  static const _previewLimit = .7;
+
+  double _aspectRatio;
+  double _expansion;
+
+  void updateGeometry(double aspectRatio, double expansion) {
+    if (aspectRatio == _aspectRatio && expansion == _expansion) return;
+    _aspectRatio = aspectRatio;
+    _expansion = expansion;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _GamePageParentData) {
+      child.parentData = _GamePageParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    final details = firstChild!;
+    final description = childAfter(details)!;
+    final player = childAfter(description)!;
+    final stackedDetailsWidth = math.min(size.width, 720.0);
+    final preferredHeight =
+        math.min(size.width / _aspectRatio, size.height * _previewLimit);
+    final requiredHeight = details.getMaxIntrinsicHeight(stackedDetailsWidth);
+    var sideBySide = size.width > size.height &&
+        preferredHeight + requiredHeight > size.height;
+    var sideDetailsWidth = math.max(
+      size.width * (1 - _previewLimit),
+      math.min(220.0, size.width / 2),
+    );
+    if (sideBySide &&
+        details.getMaxIntrinsicHeight(sideDetailsWidth) > size.height) {
+      sideDetailsWidth = size.width / 2;
+      sideBySide =
+          details.getMaxIntrinsicHeight(sideDetailsWidth) <= size.height;
+    }
+
+    final inline = sideBySide
+        ? Rect.fromLTWH(0, 0, size.width - sideDetailsWidth, size.height)
+        : Rect.fromLTWH(
+            0,
+            0,
+            size.width,
+            math.min(
+                preferredHeight, math.max(0, size.height - requiredHeight)));
+    final detailsWidth = sideBySide ? sideDetailsWidth : stackedDetailsWidth;
+    final detailsOffset = sideBySide
+        ? Offset(inline.right, 0)
+        : Offset((size.width - detailsWidth) / 2, inline.bottom);
+    final detailsHeight = size.height - detailsOffset.dy;
+
+    details.layout(
+        BoxConstraints.tightFor(width: detailsWidth)
+            .copyWith(maxHeight: detailsHeight),
+        parentUsesSize: true);
+    _position(details, detailsOffset);
+
+    final descriptionHeight = detailsHeight - details.size.height;
+    description.layout(BoxConstraints.tightFor(width: detailsWidth)
+        .copyWith(maxHeight: descriptionHeight));
+    _position(description, detailsOffset.translate(0, details.size.height));
+
+    final frame = Rect.lerp(inline, Offset.zero & size, _expansion)!;
+    player.layout(BoxConstraints.tight(frame.size));
+    _position(player, frame.topLeft);
+  }
+
+  void _position(RenderBox child, Offset offset) {
+    (child.parentData! as _GamePageParentData).offset = offset;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 class GameLaunchButton extends StatelessWidget {

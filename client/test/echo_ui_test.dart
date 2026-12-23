@@ -110,11 +110,26 @@ void main() {
     expect(find.text('Close game'), findsOneWidget);
     expect(immersive, [true, false]);
 
-    await tester.tap(find.byTooltip('Demo session controls'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Simulate disconnect'));
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('Demo session controls'), findsNothing);
+    expect(find.byTooltip('Back to library'), findsNothing);
+
+    Future<void> simulateInOrigin(String action) async {
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.tap(find.text('Demo Origin'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 320));
+      await tester.ensureVisible(find.text(action));
+      await tester.tap(find.text(action));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 320));
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+    }
+
+    await simulateInOrigin('Simulate disconnect');
     expect(find.text('Connection interrupted'), findsOneWidget);
     expect(find.descendant(of: player, matching: find.text('Reconnect')), findsNothing);
     await tester.tap(find.text('Reconnect'));
@@ -153,12 +168,7 @@ void main() {
     await tester.pump(InlineGamePlayer.transitionDuration);
     expect(immersive, [true, false, true, false]);
 
-    await tester.tap(find.byTooltip('Demo session controls'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Simulate close failure'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await simulateInOrigin('Simulate close failure');
     await tester.tap(find.text('Close game'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
@@ -173,16 +183,18 @@ void main() {
     expect(find.text('Launch'), findsOneWidget);
   });
 
-  testWidgets('Inline and fullscreen players fit custom resolutions without cropping', (tester) async {
+  testWidgets('Inline player obeys the stacked and side-by-side limits without cropping', (tester) async {
     final player = find.byKey(const ValueKey('game-player'));
     final video = find.byKey(const ValueKey('video'));
     final details = find.text('Game details');
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    for (final (size, format) in [
-      (const Size(430, 900), const StreamFormat(1600, 1200, 60, 25)),
-      (const Size(820, 380), const StreamFormat(3440, 1440, 60, 50)),
-      (const Size(1024, 700), const StreamFormat(1600, 900, 60, 50)),
+    for (final (size, format, sideBySide) in [
+      (const Size(1160, 1164), const StreamFormat(3840, 2160, 60, 80), false),
+      (const Size(430, 900), const StreamFormat(1600, 1200, 60, 25), false),
+      (const Size(820, 300), const StreamFormat(3440, 1440, 60, 50), true),
+      (const Size(820, 300), const StreamFormat(1080, 2160, 60, 50), true),
+      (const Size(500, 500), const StreamFormat(1080, 2160, 60, 50), false),
     ]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -193,7 +205,8 @@ void main() {
           fullscreen: fullscreen,
           artwork: const SizedBox.expand(),
           video: const SizedBox.expand(key: ValueKey('video')),
-          details: const Align(alignment: Alignment.topLeft, child: Text('Game details')),
+          details: const SizedBox(height: 140,
+            child: Align(alignment: Alignment.topLeft, child: Text('Game details'))),
         ),
       ));
 
@@ -201,11 +214,19 @@ void main() {
       await tester.pumpAndSettle();
       final inline = tester.getRect(player);
       final label = tester.getRect(details);
-      expect(inline.width / inline.height, closeTo(format.aspectRatio, .001));
-      expect(inline.height, lessThanOrEqualTo(size.height * .52 + .001));
+      if (sideBySide) {
+        expect(inline.width, closeTo(size.width * .7, .001));
+        expect(label.left, greaterThanOrEqualTo(inline.right));
+      } else {
+        expect(inline.width, size.width);
+        expect(inline.height, lessThanOrEqualTo(size.height * .7 + .001));
+        expect(label.top, greaterThanOrEqualTo(inline.bottom));
+      }
       final inlineVideo = tester.getRect(video);
-      expect((inlineVideo.topLeft - inline.topLeft).distance, lessThan(.001));
-      expect((inlineVideo.bottomRight - inline.bottomRight).distance, lessThan(.001));
+      expect(inlineVideo.width / inlineVideo.height, closeTo(format.aspectRatio, .001));
+      expect(inlineVideo.width, lessThanOrEqualTo(inline.width + .001));
+      expect(inlineVideo.height, lessThanOrEqualTo(inline.height + .001));
+      if (size.width == 1160) expect(inlineVideo.width, closeTo(size.width, .001));
       await showPlayer(true);
       await tester.pump(const Duration(milliseconds: 160));
       expect(tester.getRect(details), label);
@@ -216,6 +237,60 @@ void main() {
       expect(fullscreenVideo.width, lessThanOrEqualTo(size.width));
       expect(fullscreenVideo.height, lessThanOrEqualTo(size.height));
     }
+  });
+
+  testWidgets('Game controls stay visible through rotation and launch', (tester) async {
+    tester.view.physicalSize = const Size(430, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+    final page = find.byType(InlineGamePlayer);
+    final viewport = find.byKey(const PageStorageKey('game-details-demo-0'));
+    final controls = [
+      find.descendant(of: page, matching: find.text('Afterlight')),
+      find.text('2560 × 1440 · 60 Hz · 50 Mbps'),
+      find.byKey(const ValueKey('game-launch-button')),
+      find.text('Adjust per game settings'),
+    ];
+
+    void expectVisible() {
+      final bounds = tester.getRect(viewport).inflate(.001);
+      for (final control in controls) {
+        expect(bounds.contains(tester.getTopLeft(control)), isTrue);
+        expect(bounds.contains(tester.getBottomRight(control)), isTrue);
+      }
+    }
+
+    for (final size in [
+      const Size(1160, 1164),
+      const Size(340, 620),
+      const Size(820, 300),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expectVisible();
+    }
+    expect(tester.getTopLeft(viewport).dx, greaterThan(0));
+    await tester.tap(find.text('Launch'));
+    await tester.pump();
+    expect(find.text('Connecting…'), findsOneWidget);
+    expectVisible();
+    for (var i = 0; i < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    expect(find.text('Loading stream…'), findsOneWidget);
+    expectVisible();
+    await tester.pump(const Duration(milliseconds: 750));
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    expect(find.text('Close game'), findsOneWidget);
+    expectVisible();
   });
 
   testWidgets('Android opens Settings and Origins from the library and filters favourites', (tester) async {
@@ -308,7 +383,7 @@ void main() {
     await tester.pumpAndSettle();
     final details = find.byType(InlineGamePlayer);
     expect(tester.getRect(details), const Rect.fromLTRB(0, 0, 1024, 700));
-    await tester.tap(find.byTooltip('Back to library'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(tester.getCenter(settingsGear), gearPosition);
     await tester.tap(find.widgetWithText(GameCard, 'Afterlight'));
@@ -375,7 +450,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(details), const Rect.fromLTWH(0, 0, 430, 800));
       expect(find.descendant(of: details, matching: find.text(game.name)), findsOneWidget);
-      await tester.tap(find.byTooltip('Back to library'));
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(details, findsNothing);
     }
@@ -479,7 +554,7 @@ void main() {
     await tester.pumpAndSettle();
     final bubble = find.byType(InlineGamePlayer);
     expect(tester.getRect(bubble).right, 410);
-    await tester.tap(find.byTooltip('Back to library'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     fold.value = const DisplayFeature(
@@ -522,7 +597,7 @@ void main() {
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 820, 380));
     await tester.binding.handlePopRoute();
     await tester.pump();
-    expect(tester.getSize(player).height, lessThan(380));
+    expect(tester.getSize(player).width, lessThan(820));
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 820, 380));
@@ -551,6 +626,17 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.text('Demo Origin'), findsOneWidget);
+    final card = find.byType(GameCard).first;
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    final launch = find.text('Launch');
+    final settings = find.text('Adjust per game settings');
+    expect(launch.hitTestable(), findsOneWidget);
+    expect(settings.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(settings).dy, lessThan(620));
+
   });
 
   testWidgets('Origin directory groups saved and discovered PCs with distinct actions', (tester) async {
