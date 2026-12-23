@@ -173,6 +173,10 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
       );
     final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
     final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
+    final scaler = MediaQuery.textScalerOf(context);
+    final titleHeight = scaler.scale(22) * 1.25;
+    final subtitleHeight = subtitle == null ? 0.0 : scaler.scale(12) * 1.25;
+    final toolbarHeight = (titleHeight + subtitleHeight + 12).clamp(kToolbarHeight, double.infinity).toDouble();
     void goBack() {
       if (saving) return;
       if (hub) {
@@ -195,15 +199,17 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
         },
         child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: toolbarHeight,
           leading: IconButton(
             tooltip: backLabel,
             icon: const BackButtonIcon(),
             onPressed: saving ? null : goBack,
           ),
-          title: subtitle == null ? Text(title) : Column(
+          title: subtitle == null ? Text(title, maxLines: 1, overflow: TextOverflow.ellipsis) : Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title),
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
               Text(subtitle, style: Theme.of(context).textTheme.bodySmall,
                 maxLines: 1, overflow: TextOverflow.ellipsis),
             ],

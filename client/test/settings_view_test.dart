@@ -102,7 +102,12 @@ void main() {
         ],
       },
     ];
-    await tester.pumpWidget(MaterialApp(home: AndroidSettingsPanel(
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.8)),
+        child: child!,
+      ),
+      home: AndroidSettingsPanel(
       animation: const AlwaysStoppedAnimation(1),
       child: EchoSettingsView(
         useToolbar: true, gameName: 'Afterlight', demo: false, demoEnabled: false,
