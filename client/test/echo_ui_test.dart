@@ -30,11 +30,21 @@ void main() {
     expect(find.text('Glass Sea'), findsOneWidget);
     expect(find.text('Afterlight'), findsNothing);
   });
-  testWidgets('Launch animates the same player, then minimizes and resumes in the game page', (tester) async {
+  testWidgets('Launch stays inline until ready and Back preserves the session', (tester) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    const channel = MethodChannel('nightshift/stream');
+    final immersive = <bool>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setPlayerFullscreen') {
+        immersive.add(call.arguments['fullscreen'] as bool);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
@@ -42,9 +52,12 @@ void main() {
     await tester.pumpAndSettle();
     final page = find.byType(InlineGamePlayer);
     final player = find.byKey(const ValueKey('game-player'));
+    final button = find.byKey(const ValueKey('game-launch-button'));
     final originalPage = tester.element(page);
     final route = ModalRoute.of(originalPage);
     final inline = tester.getRect(player);
+    final buttonSize = tester.getSize(button);
+    expect(find.descendant(of: page, matching: find.text('Favourite')), findsNothing);
     expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
     await tester.tap(find.text('Adjust per game settings'));
     await tester.pumpAndSettle();
@@ -57,11 +70,21 @@ void main() {
     expect(find.text('3840 × 2160 · 60 Hz · 50 Mbps'), findsOneWidget);
     await tester.tap(find.text('Launch'));
     await tester.pump();
-    expect(find.text('Waking PC…'), findsOneWidget);
+    expect(find.text('Connecting…'), findsOneWidget);
+    expect(tester.getSize(button), buttonSize);
+    expect(tester.getTopLeft(button).dy, greaterThanOrEqualTo(inline.bottom));
     expect(tester.getRect(player), inline);
-    for (var i = 0; i < 3; i++) {
+    expect(find.descendant(of: player, matching: find.text('Connecting…')), findsNothing);
+    expect(find.descendant(of: button, matching: find.byType(LinearProgressIndicator)), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
+    expect(find.text('Loading stream…'), findsOneWidget);
+    expect(tester.getSize(button), buttonSize);
+    expect(tester.getRect(player), inline);
+    expect(find.byType(DemoScene), findsNothing);
+    expect(immersive, isEmpty);
+    await tester.pump(const Duration(milliseconds: 750));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
     expect(tester.getSize(player).height, greaterThan(inline.height));
@@ -70,6 +93,22 @@ void main() {
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
     expect(tester.element(page), same(originalPage));
     expect(ModalRoute.of(tester.element(page)), same(route));
+    expect(find.descendant(of: player, matching: find.byType(IconButton)), findsNothing);
+    expect(find.byTooltip('Minimize'), findsNothing);
+    expect(immersive, [true]);
+
+    final scene = find.byType(DemoScene);
+    final sceneElement = tester.element(scene);
+    final motion = tester.widget<DemoScene>(scene).motion;
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    expect(tester.getRect(player), inline);
+    expect(tester.element(scene), same(sceneElement));
+    expect(tester.element(page), same(originalPage));
+    expect(tester.getSize(button), buttonSize);
+    expect(find.text('Close game'), findsOneWidget);
+    expect(immersive, [true, false]);
 
     await tester.tap(find.byTooltip('Demo session controls'));
     await tester.pump();
@@ -77,23 +116,14 @@ void main() {
     await tester.tap(find.text('Simulate disconnect'));
     await tester.pumpAndSettle();
     expect(find.text('Connection interrupted'), findsOneWidget);
+    expect(find.descendant(of: player, matching: find.text('Reconnect')), findsNothing);
     await tester.tap(find.text('Reconnect'));
     await tester.pump();
     expect(find.text('Connection interrupted'), findsNothing);
-
-    final scene = find.byType(DemoScene);
-    final sceneElement = tester.element(scene);
-    final motion = tester.widget<DemoScene>(scene).motion;
-    await tester.tap(find.byTooltip('Minimize'));
-    await tester.pump();
-    await tester.pump(InlineGamePlayer.transitionDuration);
-    expect(tester.getRect(player), inline);
-    expect(tester.element(scene), same(sceneElement));
-    expect(tester.element(page), same(originalPage));
-    expect(find.text('Resume'), findsNothing);
+    expect(tester.widget<DemoScene>(scene).motion, same(motion));
 
     final progress = motion.value;
-    await tester.tap(find.byTooltip('Back to library'));
+    await tester.binding.handlePopRoute();
     await tester.pump(const Duration(milliseconds: 180));
     expect(page, findsNothing);
     expect(scene, findsNothing);
@@ -103,11 +133,11 @@ void main() {
     await tester.tap(find.text('Launch'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('End and launch'), findsOneWidget);
+    expect(find.text('Close and launch'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('Back to library'));
+    await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.tap(find.text('Resume'));
     await tester.pump();
@@ -119,6 +149,24 @@ void main() {
     await tester.pump(InlineGamePlayer.transitionDuration);
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
     await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    expect(immersive, [true, false, true, false]);
+
+    await tester.tap(find.byTooltip('Demo session controls'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Simulate close failure'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Close game'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(find.text('Could not confirm the game closed. Try again.'), findsOneWidget);
+    expect(scene, findsOneWidget);
+    await tester.tap(find.text('Close game'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
     await tester.pumpAndSettle();
     expect(scene, findsNothing);
     expect(tester.getRect(player), inline);
@@ -145,7 +193,6 @@ void main() {
           fullscreen: fullscreen,
           artwork: const SizedBox.expand(),
           video: const SizedBox.expand(key: ValueKey('video')),
-          controls: const SizedBox.shrink(),
           details: const Align(alignment: Alignment.topLeft, child: Text('Game details')),
         ),
       ));
@@ -351,13 +398,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Launch'));
     await tester.pump();
-    expect(find.text('Waking PC…'), findsOneWidget);
+    expect(find.text('Connecting…'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pumpAndSettle();
     expect(find.text('Demo Origin did not wake.'), findsOneWidget);
     await tester.tap(find.text('Retry'));
     await tester.pump();
-    expect(find.text('Waking PC…'), findsOneWidget);
+    expect(find.text('Connecting…'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pumpAndSettle();
@@ -383,16 +430,19 @@ void main() {
     }
     await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
-    expect(find.byTooltip('Minimize'), findsOneWidget);
+    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Back to library'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
     expect(tester.widgetList<GameCard>(cards).map((card) => card.game.id).toList(), original);
     await tester.tap(find.byTooltip('Sort games'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Recently played'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(tester.widget<GameCard>(cards.first).game.id, original[1]);
   });
 
@@ -470,16 +520,17 @@ void main() {
     await tester.pump();
     final player = find.byKey(const ValueKey('game-player'));
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 820, 380));
-    await tester.tap(find.byTooltip('Minimize'));
+    await tester.binding.handlePopRoute();
     await tester.pump();
     expect(tester.getSize(player).height, lessThan(380));
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 820, 380));
-    await tester.tap(find.byTooltip('Demo session controls'));
+    await tester.binding.handlePopRoute();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('End stream'));
+    await tester.ensureVisible(find.text('Close game'));
+    await tester.tap(find.text('Close game'));
+    await tester.pump(const Duration(milliseconds: 240));
     await tester.pumpAndSettle();
     expect(find.byType(DemoScene), findsNothing);
   });

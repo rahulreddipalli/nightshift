@@ -2,6 +2,9 @@ package com.nightshift.gaming;
 
 import android.content.Intent;
 import androidx.annotation.NonNull;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.limelight.Game;
 import com.limelight.ShortcutTrampoline;
 import com.limelight.preferences.EchoSettingsBridge;
@@ -13,6 +16,7 @@ import io.flutter.plugin.common.MethodChannel;
 public class EchoActivity extends FlutterFragmentActivity {
     private static final String CHANNEL = "nightshift/stream";
     private EchoHostBridge origins;
+    private boolean playerFullscreen;
     private EchoSettingsBridge settingsModel;
     public void invalidateSettingsModel() {
         if (settingsModel != null) settingsModel.invalidate();
@@ -20,6 +24,24 @@ public class EchoActivity extends FlutterFragmentActivity {
     @Override public void onConfigurationChanged(@NonNull android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         invalidateSettingsModel();
+    }
+
+    private void applyPlayerFullscreen() {
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (playerFullscreen) {
+            controller.setSystemBarsBehavior(
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        } else {
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT);
+            controller.show(WindowInsetsCompat.Type.systemBars());
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && playerFullscreen) applyPlayerFullscreen();
     }
 
     @Override protected void onResume() {
@@ -48,6 +70,11 @@ public class EchoActivity extends FlutterFragmentActivity {
                     switch (call.method) {
                         case "isEmbedded":
                             result.success(true);
+                            return;
+                        case "setPlayerFullscreen":
+                            playerFullscreen = Boolean.TRUE.equals(call.argument("fullscreen"));
+                            applyPlayerFullscreen();
+                            result.success(null);
                             return;
                         case "launch":
                             String host = call.argument("hostName");

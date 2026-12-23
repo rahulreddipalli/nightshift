@@ -108,6 +108,9 @@ class _EchoScreenState extends State<EchoScreen>
   late final demoMotion = AnimationController(vsync: this, duration: const Duration(seconds: 12));
   bool demoPaired = false, demoAutoSleep = true, demoWakeTimeout = false;
   bool demoDisconnected = false;
+  bool demoCloseFails = false;
+  bool closingDemoGame = false;
+  String? demoCloseError;
   final demoSettings = DemoSettings();
   final demoDefaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
   final demoProfiles = <String, Map<DemoSetting, String>>{};
@@ -148,6 +151,7 @@ class _EchoScreenState extends State<EchoScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     search.dispose();
     cinematic.dispose();
     demoMotion.dispose();
@@ -164,7 +168,7 @@ class _EchoScreenState extends State<EchoScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted || !loaded) return;
     if (state == AppLifecycleState.resumed) {
-      restoreGameFocus();
+      if (detailGameId == null && !demoFullscreen) restoreGameFocus();
       if (page == EchoPage.origin && embeddedStreaming && !demo) unawaited(beginDiscovery());
       if (!busy && !demo) unawaited(sync());
     } else {
@@ -553,7 +557,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Future<void> play(Game game) async {
-    if (busy || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured)))) return;
+    if (busy || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured)))) return;
     final active = demoSession;
     if (active != null) {
       if (game.id == active.id) {
@@ -567,17 +571,20 @@ class _EchoScreenState extends State<EchoScreen>
       final replace = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('End ${active.name}?'),
-          content: Text('The current session will end before ${game.name} launches.'),
+          title: Text('Close ${active.name}?'),
+          content: Text('${active.name} will close before ${game.name} launches.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('End and launch')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Close and launch')),
           ],
         ),
       );
       if (!mounted || replace != true || demoSession != active || busy) return;
-      demoMotion.stop();
-      setState(resetDemoSession);
+      if (!await closeDemoGame()) {
+        if (mounted && androidLayout && demoSession == active) unawaited(detail(active));
+        return;
+      }
+      if (!mounted) return;
     }
     if (androidLayout) returnFocus = gameCardFocus(game.id);
     final mode = demo;
@@ -815,24 +822,20 @@ class _EchoScreenState extends State<EchoScreen>
     required VoidCallback onClose,
     String? quality,
     bool closeOnAction = false,
-    bool live = false,
   }) {
     final title = demoTitle(game);
     final pending = androidLayout && launching?.id == game.id;
-    final failed = androidLayout && launchErrorGameId == game.id;
-    final launchAction = FilledButton.icon(
-      autofocus: androidLayout,
-      onPressed: busy ? null : () {
-        if (closeOnAction) onClose();
-        unawaited(play(game));
-      },
-      icon: Icon(live ? Icons.fullscreen : Icons.play_arrow_rounded),
-      label: Text(live ? 'Fullscreen' : androidLayout ? 'Launch' : demo ? 'Try launch' : 'Play now'),
-    );
     final buttons = Wrap(spacing: 10, runSpacing: 8, children: [
-      if (!pending && !failed) launchAction,
+      FilledButton.icon(
+        onPressed: busy ? null : () {
+          if (closeOnAction) onClose();
+          unawaited(play(game));
+        },
+        icon: const Icon(Icons.play_arrow_rounded),
+        label: Text(demo ? 'Try launch' : 'Play now'),
+      ),
       OutlinedButton.icon(
-        onPressed: pending ? null : () {
+        onPressed: () {
           toggleFavorite(game);
           if (closeOnAction) onClose();
         },
@@ -861,7 +864,10 @@ class _EchoScreenState extends State<EchoScreen>
             Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
             if (quality != null) Padding(padding: const EdgeInsets.only(top: 6),
               child: Text(quality, style: const TextStyle(color: secondaryText, fontSize: 13))),
-            if (androidLayout) ...[const SizedBox(height: 12), buttons],
+            if (androidLayout) ...[
+              const SizedBox(height: 12),
+              androidGameActions(game),
+            ],
             if (title != null) ...[
               const SizedBox(height: 12),
               Text(title.description, style: const TextStyle(color: secondaryText, height: 1.4)),
@@ -978,7 +984,7 @@ class _EchoScreenState extends State<EchoScreen>
       }
       void back() {
         if (demoFullscreen) {
-          endDemoSession();
+          minimizeDemoSession();
         } else if (launching != null) {
           if (demo) closeLaunch();
         } else if (originExpanded) {
@@ -1459,8 +1465,6 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget androidGamePage(Game game, Future<StreamFormat> quality) {
     final live = demoSession?.id == game.id;
-    final pending = launching?.id == game.id;
-    final failure = launchErrorGameId == game.id ? launchError : null;
     return FocusScope(
       key: ValueKey('android-game-page-${game.id}'),
       child: Material(
@@ -1473,80 +1477,90 @@ class _EchoScreenState extends State<EchoScreen>
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: live && demoFullscreen,
               artwork: GameArtwork(game: game, fit: BoxFit.contain),
-              video: live ? DemoScene(game: game, motion: demoMotion) : null,
+              video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
+              onExpand: live && !demoDisconnected ? openInlineFullscreen : null,
               details: gameDetails(
-                game, onClose: clearDetails, live: live,
+                game, onClose: clearDetails,
                 quality: format?.summary ??
                     (snapshot.hasError ? 'Stream settings unavailable' : 'Loading stream settings…'),
               ),
-              controls: Stack(fit: StackFit.expand, children: [
-                if (live && !demoFullscreen && !demoDisconnected)
-                  Semantics(
-                    button: true, label: 'Expand player',
-                    child: GestureDetector(
-                      key: const ValueKey('expand-inline-player'),
-                      onTap: openInlineFullscreen,
-                      behavior: HitTestBehavior.opaque,
-                    ),
-                  ),
-                if (demoFullscreen && live)
-                  Align(alignment: Alignment.topLeft,
-                    child: IconButton.filledTonal(
-                      tooltip: 'Minimize', autofocus: true, onPressed: minimizeDemoSession,
-                      icon: const Icon(Icons.fullscreen_exit),
-                    )),
-                if (!demoFullscreen)
-                  Align(alignment: Alignment.topLeft,
-                    child: IconButton.filledTonal(
-                      tooltip: 'Back to library', onPressed: pending ? null : clearDetails,
-                      icon: const Icon(Icons.arrow_back),
-                    )),
-                if (live)
-                  Align(alignment: Alignment.topRight, child: demoSessionMenu()),
-                if (live && demoDisconnected)
-                  Center(child: Material(
-                    color: ink,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 6,
-                        children: [
-                          const Text('Connection interrupted'),
-                          TextButton(onPressed: toggleDemoConnection, child: const Text('Reconnect')),
-                        ],
-                      ),
-                    ),
-                  )),
-                if (pending || failure != null)
-                  Center(child: Material(
-                    color: ink.withValues(alpha: .9),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 6,
-                        children: [
-                          Text(failure ?? (cancelled ? 'Cancelling…'
-                              : demo && launchStep == 0 ? 'Waking PC…' : 'Connecting…')),
-                          if (failure != null)
-                            TextButton(onPressed: busy ? null : () => play(game), child: const Text('Retry'))
-                          else if (demo)
-                            TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel')),
-                        ],
-                      ),
-                    ),
-                  )),
-              ]),
             );
           },
         ),
       ),
     );
+  }
+
+  Widget androidGameActions(Game game) {
+    final live = demoSession?.id == game.id;
+    final pending = launching?.id == game.id;
+    final disconnected = live && demoDisconnected;
+    final failure = launchErrorGameId == game.id ? launchError : null;
+    final notice = failure ?? (live ? demoCloseError : null) ??
+        (disconnected ? 'Connection interrupted' : null);
+    final label = pending
+        ? (cancelled ? 'Cancelling…' : demo && launchStep >= 2 ? 'Loading stream…' : 'Connecting…')
+        : closingDemoGame && live ? 'Closing…'
+        : disconnected ? 'Reconnect'
+        : live ? 'Close game'
+        : failure != null ? 'Retry' : 'Launch';
+    final VoidCallback? action = pending || busy || closingDemoGame
+        ? null
+        : disconnected ? toggleDemoConnection
+        : live ? () => unawaited(closeDemoGame())
+        : () => unawaited(play(game));
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      GameLaunchButton(
+        key: const ValueKey('game-launch-button'),
+        label: label,
+        onPressed: action,
+        connecting: pending,
+        progress: demo && pending ? (launchStep + 1) / 4 : null,
+        closingAction: live && !disconnected,
+      ),
+      if (notice != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Semantics(liveRegion: true, child: Text(notice,
+            style: TextStyle(color: Theme.of(context).colorScheme.error))),
+        ),
+      Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (pending && demo)
+          TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel'))
+        else
+          Tooltip(
+            message: 'Back to library',
+            child: TextButton(
+              onPressed: pending || closingDemoGame ? null : clearDetails,
+              child: const Text('Back to library'),
+            ),
+          ),
+        if (live)
+          PopupMenuButton<String>(
+            tooltip: 'Demo session controls',
+            enabled: !closingDemoGame,
+            onSelected: (choice) {
+              switch (choice) {
+                case 'connection':
+                  toggleDemoConnection();
+                case 'close':
+                  unawaited(closeDemoGame());
+                case 'failure':
+                  setState(() => demoCloseFails = true);
+              }
+            },
+            itemBuilder: (_) => [
+              if (!disconnected) const PopupMenuItem(
+                value: 'connection', child: Text('Simulate disconnect')),
+              if (disconnected) const PopupMenuItem(
+                value: 'close', child: Text('Close game')),
+              if (!demoCloseFails) const PopupMenuItem(
+                value: 'failure', child: Text('Simulate close failure')),
+            ],
+          ),
+      ]),
+    ]);
   }
 
   Widget demoResumeBar(Game game) => Padding(
@@ -1565,9 +1579,43 @@ class _EchoScreenState extends State<EchoScreen>
   );
 
   void openInlineFullscreen() {
-    if (demoSession?.id != detailGameId) return;
-    if (!demoDisconnected && !demoMotion.isAnimating) demoMotion.repeat();
+    if (demoSession == null || demoSession?.id != detailGameId || demoDisconnected) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (!demoMotion.isAnimating) demoMotion.repeat();
     setState(() => demoFullscreen = true);
+    unawaited(setPlayerFullscreen(true));
+  }
+
+  Future<void> setPlayerFullscreen(bool fullscreen) async {
+    if (!androidLayout) return;
+    try {
+      await const MethodChannel('nightshift/stream').invokeMethod<void>(
+        'setPlayerFullscreen', {'fullscreen': fullscreen},
+      );
+    } on MissingPluginException {
+      // The offline widget tests and development launcher have no native window.
+    }
+  }
+
+  Future<bool> closeDemoGame() async {
+    final active = demoSession;
+    if (active == null || closingDemoGame) return false;
+    setState(() {
+      closingDemoGame = true;
+      demoCloseError = null;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 240));
+    if (!mounted || demoSession != active) return false;
+    if (demoCloseFails) {
+      setState(() {
+        demoCloseFails = false;
+        closingDemoGame = false;
+        demoCloseError = 'Could not confirm the game closed. Try again.';
+      });
+      return false;
+    }
+    endDemoSession();
+    return true;
   }
 
   Widget demoSessionMenu() => PopupMenuButton<String>(
@@ -1624,9 +1672,13 @@ class _EchoScreenState extends State<EchoScreen>
     cinematicFromPreview = false;
     demoFullscreen = false;
     demoDisconnected = false;
+    demoCloseFails = false;
+    closingDemoGame = false;
+    demoCloseError = null;
   }
 
   void endDemoSession() {
+    if (demoFullscreen) unawaited(setPlayerFullscreen(false));
     demoMotion.stop();
     setState(() {
       resetDemoSession();
@@ -1636,6 +1688,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   void minimizeDemoSession() {
+    if (demoFullscreen) unawaited(setPlayerFullscreen(false));
     setState(() {
       cinematicSource = null;
       cinematicFromPreview = false;
@@ -1648,6 +1701,7 @@ class _EchoScreenState extends State<EchoScreen>
     setState(() => demoDisconnected = !demoDisconnected);
     if (demoDisconnected) {
       demoMotion.stop();
+      if (androidLayout && demoFullscreen) minimizeDemoSession();
     } else if (androidLayout || !MediaQuery.disableAnimationsOf(context)) {
       demoMotion.repeat();
     }

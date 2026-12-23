@@ -104,7 +104,7 @@ class InlineGamePlayer extends StatelessWidget {
     required this.artwork,
     required this.video,
     required this.details,
-    required this.controls,
+    this.onExpand,
   });
 
   static const transitionDuration = Duration(milliseconds: 320);
@@ -113,7 +113,7 @@ class InlineGamePlayer extends StatelessWidget {
   final Widget artwork;
   final Widget? video;
   final Widget details;
-  final Widget controls;
+  final VoidCallback? onExpand;
 
   @override
   Widget build(BuildContext context) {
@@ -128,18 +128,16 @@ class InlineGamePlayer extends StatelessWidget {
         height: height,
       );
       final bounds = Offset.zero & size;
-      final inlineControls = Rect.fromCenter(
-        center: inline.center,
-        width: math.min(size.width, math.max(inline.width, 160)),
-        height: inline.height,
-      );
       return Stack(fit: StackFit.expand, children: [
         ExcludeSemantics(
           excluding: fullscreen,
           child: ExcludeFocus(
             excluding: fullscreen,
-            child:
-                Padding(padding: EdgeInsets.only(top: height), child: details),
+            child: IgnorePointer(
+              ignoring: fullscreen,
+              child: Padding(
+                  padding: EdgeInsets.only(top: height), child: details),
+            ),
           ),
         ),
         AnimatedPositioned.fromRect(
@@ -148,31 +146,93 @@ class InlineGamePlayer extends StatelessWidget {
           rect: fullscreen ? bounds : inline,
           child: ClipRect(
             key: const ValueKey('game-player'),
-            child: ColoredBox(
-              color: Colors.black,
-              child: Stack(fit: StackFit.expand, children: [
-                if (video != null)
-                  Center(
-                      child:
-                          AspectRatio(aspectRatio: aspectRatio, child: video)),
-                IgnorePointer(
-                    child: AnimatedOpacity(
-                  duration: duration,
-                  opacity: video == null ? 1 : 0,
-                  child: artwork,
-                )),
-              ]),
+            child: Semantics(
+              button: onExpand != null && !fullscreen,
+              label: onExpand != null && !fullscreen ? 'Expand player' : null,
+              child: GestureDetector(
+                onTap: fullscreen ? null : onExpand,
+                behavior: HitTestBehavior.opaque,
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: Stack(fit: StackFit.expand, children: [
+                    if (video != null)
+                      Center(
+                          child: AspectRatio(
+                              aspectRatio: aspectRatio, child: video)),
+                    IgnorePointer(
+                        child: AnimatedOpacity(
+                      duration: duration,
+                      opacity: video == null ? 1 : 0,
+                      child: artwork,
+                    )),
+                  ]),
+                ),
+              ),
             ),
           ),
         ),
-        AnimatedPositioned.fromRect(
-          duration: duration,
-          curve: Curves.easeInOutCubic,
-          rect: fullscreen ? bounds : inlineControls,
-          child: controls,
-        ),
       ]);
     });
+  }
+}
+
+class GameLaunchButton extends StatelessWidget {
+  const GameLaunchButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.connecting = false,
+    this.progress,
+    this.closingAction = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool connecting;
+  final double? progress;
+  final bool closingAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final height =
+        math.max(48.0, MediaQuery.textScalerOf(context).scale(18) + 24);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 232),
+      child: SizedBox(
+        width: double.infinity,
+        height: height,
+        child: FilledButton(
+          autofocus: true,
+          onPressed: onPressed,
+          clipBehavior: Clip.antiAlias,
+          style: FilledButton.styleFrom(
+            padding: EdgeInsets.zero,
+            disabledForegroundColor: Colors.white,
+            backgroundColor: closingAction ? colorScheme.errorContainer : null,
+            foregroundColor:
+                closingAction ? colorScheme.onErrorContainer : null,
+          ),
+          child: Stack(fit: StackFit.expand, children: [
+            if (connecting)
+              ExcludeSemantics(
+                  child: LinearProgressIndicator(
+                minHeight: height,
+                value: reduceMotion ? (progress ?? 0) : progress,
+                color: const Color(0xff43578e),
+                backgroundColor: const Color(0xff242d3f),
+                borderRadius: BorderRadius.zero,
+              )),
+            Center(
+                child: Semantics(
+              liveRegion: connecting,
+              child: Text(label, textAlign: TextAlign.center),
+            )),
+          ]),
+        ),
+      ),
+    );
   }
 }
 
