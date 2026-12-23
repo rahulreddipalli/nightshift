@@ -1,6 +1,8 @@
 import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'demo_settings.dart';
 import 'core.dart';
 import 'demo.dart';
 import 'artwork.dart';
@@ -47,6 +49,13 @@ class EchoApp extends StatelessWidget {
         backgroundColor: surface, indicatorColor: raised, labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       ),
     ),
+    builder: (context, child) => Shortcuts(
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.gameButtonB): DismissIntent(),
+      },
+      child: child!,
+    ),
     home: const EchoScreen(),
   );
 }
@@ -70,10 +79,15 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   final List<String> recent = [];
   String status = 'Connecting';
   String? error;
-  Game? launching;
+  Game? launching, demoRetry;
   bool busy = false, loaded = false, demo = true, cancelled = false;
   int generation = 0, launchStep = 0;
   bool simulatedReady = false;
+  bool demoPaired = false, demoAutoSleep = true, demoWakeTimeout = false;
+  bool demoDisconnected = false;
+  final demoSettings = DemoSettings();
+  final demoDefaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
+  final demoProfiles = <String, Map<DemoSetting, String>>{};
   bool embeddedStreaming = false;
   String? selectedOrigin;
   OriginSnapshot origins = const OriginSnapshot();
@@ -86,6 +100,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(loadDemoSettings());
     search.addListener(() { if (mounted) setState(() {}); });
     if (supportsLiveHost) {
       unawaited(initialize());
@@ -110,12 +125,75 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted || !loaded) return;
     if (state == AppLifecycleState.resumed) {
-      if (page == EchoPage.origin && embeddedStreaming) unawaited(beginDiscovery());
+      if (page == EchoPage.origin && embeddedStreaming && !demo) unawaited(beginDiscovery());
       if (!busy && !demo) unawaited(sync());
     } else {
       discoveryTimer?.cancel();
     }
   }
+  Future<void> loadDemoSettings() async {
+    final profiles = <String, Map<DemoSetting, String>>{};
+    final defaults = Map<DemoSetting, String>.of(demoDefaults);
+    final paired = await demoSettings.read('paired');
+    final autoSleep = await demoSettings.read('autoSleep');
+    for (final setting in DemoSetting.values) {
+      final value = await demoSettings.read('defaults.${setting.name}');
+      if (value != null && setting.options.contains(value)) defaults[setting] = value;
+    }
+    for (final title in demoTitles) {
+      final profile = <DemoSetting, String>{};
+      for (final setting in DemoSetting.values) {
+        final value = await demoSettings.read('game.${title.game.id}.${setting.name}');
+        if (value != null && setting.options.contains(value)) profile[setting] = value;
+      }
+      profiles[title.game.id] = profile;
+    }
+    if (!mounted) return;
+    setState(() {
+      for (final entry in defaults.entries) {
+        if (demoDefaults[entry.key] == entry.key.defaultValue) demoDefaults[entry.key] = entry.value;
+      }
+      for (final entry in profiles.entries) {
+        demoProfiles.putIfAbsent(entry.key, () => entry.value);
+      }
+      demoPaired = demoPaired || paired == 'true';
+      demoAutoSleep = demoAutoSleep && autoSleep != 'false';
+    });
+  }
+
+  void saveDemoSetting(String key, String? value) {
+    unawaited(demoSettings.save(key, value).catchError((Object _) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save your demo settings.')),
+      );
+    }));
+  }
+
+  void editDemoGame(Game game) {
+    final profile = demoProfiles.putIfAbsent(game.id, () => {});
+    showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, update) => AlertDialog(
+        title: Text('${game.name} settings'),
+        content: SingleChildScrollView(child: DemoQualityFields(
+          values: profile,
+          defaults: demoDefaults,
+          onChanged: (setting, value) {
+            update(() {
+              if (value == null) {
+                profile.remove(setting);
+              } else {
+                profile[setting] = value;
+              }
+            });
+            saveDemoSetting('game.${game.id}.${setting.name}', value);
+          },
+        )),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
+      )),
+    );
+  }
+
   Future<void> initialize() async {
     try {
       final embedded = await hasEmbeddedStreaming();
@@ -135,7 +213,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         favourites.addAll(preferences['favourites'] ?? <String>[]);
         recent.addAll(preferences['recent'] ?? <String>[]);
       });
-      if (embeddedStreaming && page == EchoPage.origin) unawaited(beginDiscovery());
+      if (embeddedStreaming && page == EchoPage.origin && !demo) unawaited(beginDiscovery());
       if (!demo) await sync();
     } catch (_) {
       if (mounted) {
@@ -163,7 +241,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     if (busy && launching != null) return;
     setState(() { page = next; search.clear(); });
     if (embeddedStreaming) {
-      if (next == EchoPage.origin) {
+      if (next == EchoPage.origin && !demo) {
         unawaited(beginDiscovery());
       } else {
         discoveryTimer?.cancel();
@@ -402,11 +480,12 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   Future<void> play(Game game) async {
     if (busy || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured)))) return;
     final mode = demo;
+    final timeout = mode && demoWakeTimeout && status != 'Online';
     final s = settings;
     final original = library;
     setState(() {
       busy = true; launching = game; launchStep = 0; status = 'Waking Origin';
-      error = null; cancelled = false; simulatedReady = false;
+      error = null; demoRetry = null; cancelled = false; simulatedReady = false; demoDisconnected = false;
     });
     try {
       if (mode) {
@@ -414,6 +493,15 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           if (!mounted || cancelled) return;
           setState(() => launchStep = i);
           await Future<void>.delayed(const Duration(milliseconds: 750));
+          if (timeout && i == 0 && mounted && !cancelled) {
+            setState(() {
+              demoWakeTimeout = false;
+              status = 'Sleeping';
+              error = 'Demo Origin did not wake.';
+              demoRetry = game;
+            });
+            return;
+          }
         }
         if (!mounted || cancelled) return;
         setState(() { simulatedReady = true; status = 'Online'; recordPlay(game); });
@@ -494,6 +582,13 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           const SizedBox(height: 4),
           Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
           if (title != null) ...[const SizedBox(height: 12), Text(title.description, style: const TextStyle(color: secondaryText, height: 1.5))],
+          if (demo) ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.tune),
+            title: const Text('Game Settings'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => editDemoGame(game),
+          ),
           const SizedBox(height: 22),
           Row(children: [
             Expanded(child: FilledButton.icon(onPressed: busy ? null : () { Navigator.pop(ctx); unawaited(play(game)); },
@@ -510,9 +605,14 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
       final desktop = constraints.maxWidth >= 900;
-      return Scaffold(
+      return PopScope(
+        canPop: launching == null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && launching != null) closeLaunch();
+        },
+        child: Scaffold(
         body: SafeArea(child: Stack(children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ExcludeFocus(excluding: launching != null, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (desktop) Sidebar(selected: page, demo: demo, status: status, onNavigate: navigate),
             Expanded(child: Column(children: [
               buildTop(desktop),
@@ -520,7 +620,9 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
                 child: Row(children: [
                   const Icon(Icons.info_outline, color: Colors.orangeAccent, size: 18),
                   const SizedBox(width: 8), Expanded(child: Text(error!, style: const TextStyle(color: Colors.orangeAccent))),
-                  IconButton(tooltip: 'Dismiss', onPressed: () => setState(() => error = null), icon: const Icon(Icons.close, size: 18)),
+                  if (demo && demoRetry != null)
+                    TextButton(onPressed: () => play(demoRetry!), child: const Text('Retry')),
+                  IconButton(tooltip: 'Dismiss', onPressed: () => setState(() { error = null; demoRetry = null; }), icon: const Icon(Icons.close, size: 18)),
                 ])),
               Expanded(child: !loaded ? const Center(child: CircularProgressIndicator()) : switch (page) {
                 EchoPage.library || EchoPage.favorites => libraryBody(desktop),
@@ -528,10 +630,15 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
                 EchoPage.settings => settingsBody(),
               }),
             ])),
-          ]),
-          if (launching != null) Positioned.fill(child: launchOverlay(launching!)),
+          ])),
+          if (launching != null) Positioned.fill(child: Actions(
+            actions: <Type, Action<Intent>>{
+              DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { closeLaunch(); return null; }),
+            },
+            child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
+          )),
         ])),
-        bottomNavigationBar: desktop ? null : NavigationBar(
+        bottomNavigationBar: desktop || launching != null ? null : NavigationBar(
           selectedIndex: page.index, onDestinationSelected: (index) => navigate(EchoPage.values[index]),
           destinations: const [
             NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Library'),
@@ -540,7 +647,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
           ],
         ),
-      );
+      ));
     });
   }
 
@@ -625,7 +732,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     ]);
   }
 
-  Widget originBody() => embeddedStreaming ? OriginDirectory(
+  Widget originBody() => embeddedStreaming && !demo ? OriginDirectory(
     snapshot: origins, selected: selectedOrigin, working: originAction || busy,
     message: originError, onRefresh: beginDiscovery, onAdd: manualOrigin,
     onSelect: connectOrigin, onWake: wakeFromDirectory, onForget: removeOrigin,
@@ -635,6 +742,11 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     Text(demo ? 'Demo Origin' : library?.hostName ?? 'Origin', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
     const SizedBox(height: 8),
     Text(demo ? 'Your demo server is simulated. No network commands will be sent.' : 'Your personal gaming PC.', style: const TextStyle(color: secondaryText)),
+    if (demo && embeddedStreaming) TextButton.icon(
+      onPressed: () => setDemo(false),
+      icon: const Icon(Icons.computer),
+      label: const Text('Find a real PC'),
+    ),
     const SizedBox(height: 24),
     Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -649,16 +761,48 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       const SizedBox(height: 24),
       _InfoRow('Library', '${games.length} games'),
       _InfoRow('Connection', demo ? 'Simulated' : settings.configured ? 'Encrypted · Paired API' : 'Not configured'),
-      _InfoRow('Address', demo ? 'Demo only' : settings.configured ? Uri.tryParse(settings.url)?.host ?? settings.url : 'Not set'),
+      _InfoRow(demo ? 'Pairing' : 'Address', demo ? (demoPaired ? 'Paired' : 'Ready to pair') : settings.configured ? Uri.tryParse(settings.url)?.host ?? settings.url : 'Not set'),
       const SizedBox(height: 20),
       Wrap(spacing: 10, runSpacing: 10, children: [
         FilledButton.icon(onPressed: busy ? null : demo ? () => setState(() => status = status == 'Online' ? 'Sleeping' : 'Online') : settings.configured ? wakeOrigin : editSettings,
             icon: Icon(demo && status == 'Online' ? Icons.bedtime : Icons.power_settings_new),
             label: Text(demo && status == 'Online' ? 'Simulate sleep' : 'Wake Origin')),
-        if (supportsLiveHost) OutlinedButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Connection')),
+        if (demo && !demoPaired) OutlinedButton.icon(
+          onPressed: () {
+            setState(() => demoPaired = true);
+            saveDemoSetting('paired', 'true');
+          },
+          icon: const Icon(Icons.link),
+          label: const Text('Pair demo Origin'),
+        ),
+        if (!demo && supportsLiveHost) OutlinedButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Connection')),
         if (!demo) OutlinedButton.icon(onPressed: busy ? null : () => sync(showError: true), icon: const Icon(Icons.sync), label: const Text('Sync library')),
       ]),
     ])),
+    if (demo && demoPaired) ...[
+      const SizedBox(height: 20),
+      Text('Stream defaults', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 12),
+      DemoQualityFields(values: demoDefaults, onChanged: (setting, value) {
+        if (value == null) return;
+        setState(() => demoDefaults[setting] = value);
+        saveDemoSetting('defaults.${setting.name}', value);
+      }),
+      SwitchListTile(
+        title: const Text('Sleep when a session ends'),
+        value: demoAutoSleep,
+        onChanged: (value) {
+          setState(() => demoAutoSleep = value);
+          saveDemoSetting('autoSleep', value.toString());
+        },
+      ),
+      SwitchListTile(
+        title: const Text('Simulate a wake timeout'),
+        subtitle: const Text('Applies to the next launch while Origin is asleep.'),
+        value: demoWakeTimeout,
+        onChanged: (value) => setState(() => demoWakeTimeout = value),
+      ),
+    ],
   ]);
 
   Widget settingsBody() => embeddedStreaming ? EchoSettingsView(
@@ -692,6 +836,21 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     const Text('Nightshift Echo  ·  0.6.0', style: TextStyle(color: secondaryText)),
   ]);
 
+  void closeLaunch() {
+    if (cancelled) return;
+    if (simulatedReady) {
+      setState(() {
+        simulatedReady = false;
+        launching = null;
+        busy = false;
+        status = demoAutoSleep ? 'Sleeping' : 'Online';
+        page = EchoPage.library;
+      });
+    } else {
+      setState(() { cancelled = true; status = 'Cancelling'; });
+    }
+  }
+
   Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [
     GameArtwork(game: game),
     const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
@@ -702,7 +861,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           const EchoBrand(), const SizedBox(height: 26),
           Text(game.name, style: const TextStyle(fontSize: 31, letterSpacing: -1.1, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          Text(simulatedReady ? 'Demo launch complete' : demo ? 'Simulating your connection' : 'Preparing your game',
+          Text(simulatedReady ? (demoDisconnected ? 'Connection interrupted' : 'Demo session') : demo ? 'Simulating your connection' : 'Preparing your game',
               style: const TextStyle(color: secondaryText)),
           const SizedBox(height: 24),
           LinearProgressIndicator(value: simulatedReady ? 1 : (launchStep+1)/4, minHeight: 5,
@@ -714,12 +873,20 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             const SizedBox(width: 12),
             Text(const ['Wake Origin', 'Check game availability', 'Connect streaming client'][i], style: TextStyle(color: i <= launchStep ? Colors.white : secondaryText)),
           ])),
-          if (simulatedReady) const Text('No PC was woken and no streaming connection was opened.', style: TextStyle(color: secondaryText, height: 1.4)),
+          if (simulatedReady) ...[
+            for (final setting in DemoSetting.values)
+              _InfoRow(setting.label, demoProfiles[game.id]?[setting] ?? demoDefaults[setting]!),
+            OutlinedButton(
+              onPressed: () => setState(() => demoDisconnected = !demoDisconnected),
+              child: Text(demoDisconnected ? 'Reconnect' : 'Simulate disconnect'),
+            ),
+          ],
           const SizedBox(height: 12),
-          SizedBox(width: double.infinity, child: OutlinedButton(onPressed: cancelled ? null : () {
-            if (simulatedReady) setState(() { simulatedReady = false; launching = null; busy = false; });
-            else setState(() { cancelled = true; status = 'Cancelling'; });
-          }, child: Text(simulatedReady ? 'Return to library' : cancelled ? 'Cancelling…' : 'Cancel'))),
+          SizedBox(width: double.infinity, child: OutlinedButton(
+            autofocus: true,
+            onPressed: cancelled ? null : closeLaunch,
+            child: Text(simulatedReady ? 'Return to library' : cancelled ? 'Cancelling…' : 'Cancel'),
+          )),
         ])),
       ))),
   ]));
