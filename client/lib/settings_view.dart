@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'android_layout.dart';
 
 typedef SettingsRows = List<Map<String, dynamic>>;
 typedef SettingWrite = Future<bool> Function(String key, Object value);
