@@ -39,6 +39,8 @@ Future<void> wakeSavedOrigin(String uuid) async => throw UnsupportedError('Demo 
 Future<void> forgetOrigin(String uuid) async => throw UnsupportedError('Demo only');
 Future<Map<String,dynamic>> nativeLibrary(String uuid) async => throw UnsupportedError('Demo only');
 
-Future<List<Map<String,dynamic>>> streamSettingsSnapshot() async => [];
-Future<List<Map<String,dynamic>>> changeStreamSetting(String key, Object value) async => [];
+Future<List<Map<String,dynamic>>> streamSettingsSnapshot({String? profile}) async => [];
+Future<List<Map<String,dynamic>>> changeStreamSetting(String key, Object value, {String? profile}) async => [];
 Future<List<Map<String,dynamic>>> invokeStreamSetting(String key) async => [];
+
+Future<List<Map<String,dynamic>>> resetStreamProfile(String profile) async => [];

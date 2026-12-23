@@ -85,6 +85,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   bool simulatedReady = false;
   bool demoPaired = false, demoAutoSleep = true, demoWakeTimeout = false;
   bool demoDisconnected = false;
+  final nativeDemoQuality = <DemoSetting, String>{};
   final demoSettings = DemoSettings();
   final demoDefaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
   final demoProfiles = <String, Map<DemoSetting, String>>{};
@@ -170,6 +171,25 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   }
 
   void editDemoGame(Game game) {
+    if (embeddedStreaming) {
+      final profile = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
+      Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+        builder: (context) => Scaffold(
+          appBar: AppBar(),
+          body: SafeArea(child: EchoSettingsView(
+            gameName: game.name,
+            demo: demo,
+            demoEnabled: false,
+            onDemo: (_) {},
+            load: () => streamSettingsSnapshot(profile: profile),
+            change: (key, value) => changeStreamSetting(key, value, profile: profile),
+            action: (_) async => [],
+            reset: () => resetStreamProfile(profile),
+          )),
+        ),
+      ));
+      return;
+    }
     final profile = demoProfiles.putIfAbsent(game.id, () => {});
     showDialog<void>(
       context: context,
@@ -489,6 +509,27 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     });
     try {
       if (mode) {
+        nativeDemoQuality.clear();
+        if (embeddedStreaming) {
+          final pages = await streamSettingsSnapshot(profile: gameProfileId('demo', game.id));
+          const keys = {
+            'list_resolution': DemoSetting.resolution,
+            'list_fps': DemoSetting.refreshRate,
+            'seekbar_bitrate_kbps': DemoSetting.bitrate,
+          };
+          for (final page in pages) {
+            for (final row in (page['basic'] as List).cast<Map>()) {
+              final setting = keys[row['key']];
+              final value = row['value'];
+              if (setting == null || value == null) continue;
+              nativeDemoQuality[setting] = switch (setting) {
+                DemoSetting.bitrate when value is num => '${value / 1000} Mbps',
+                DemoSetting.refreshRate => '$value Hz',
+                _ => '$value',
+              };
+            }
+          }
+        }
         for (int i = 0; i < 3; i++) {
           if (!mounted || cancelled) return;
           setState(() => launchStep = i);
@@ -582,12 +623,15 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           const SizedBox(height: 4),
           Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
           if (title != null) ...[const SizedBox(height: 12), Text(title.description, style: const TextStyle(color: secondaryText, height: 1.5))],
-          if (demo) ListTile(
+          if (demo || embeddedStreaming) ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.tune),
             title: const Text('Game Settings'),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => editDemoGame(game),
+            onTap: () {
+              if (embeddedStreaming) Navigator.pop(ctx);
+              editDemoGame(game);
+            },
           ),
           const SizedBox(height: 22),
           Row(children: [
@@ -780,6 +824,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       ]),
     ])),
     if (demo && demoPaired) ...[
+      if (!embeddedStreaming) ...[
       const SizedBox(height: 20),
       Text('Stream defaults', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 12),
@@ -788,6 +833,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         setState(() => demoDefaults[setting] = value);
         saveDemoSetting('defaults.${setting.name}', value);
       }),
+      ],
       SwitchListTile(
         title: const Text('Sleep when a session ends'),
         value: demoAutoSleep,
@@ -875,7 +921,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           ])),
           if (simulatedReady) ...[
             for (final setting in DemoSetting.values)
-              _InfoRow(setting.label, demoProfiles[game.id]?[setting] ?? demoDefaults[setting]!),
+              _InfoRow(setting.label, nativeDemoQuality[setting] ?? demoProfiles[game.id]?[setting] ?? demoDefaults[setting]!),
             OutlinedButton(
               onPressed: () => setState(() => demoDisconnected = !demoDisconnected),
               child: Text(demoDisconnected ? 'Reconnect' : 'Simulate disconnect'),

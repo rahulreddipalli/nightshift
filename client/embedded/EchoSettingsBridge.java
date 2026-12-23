@@ -1,6 +1,10 @@
 package com.limelight.preferences;
 
+import android.content.SharedPreferences;
+import android.os.Bundle;
 import androidx.fragment.app.Fragment;
+import com.limelight.EditProfileActivity;
+import java.util.Objects;
 import androidx.fragment.app.FragmentActivity;
 import androidx.preference.EditTextPreference;
 import androidx.preference.ListPreference;
@@ -25,6 +29,33 @@ public final class EchoSettingsBridge {
     private final FragmentActivity activity;
     private StreamSettings.SettingsFragment fragment;
     private boolean dirty;
+    private String profile;
+    private static final String[] BUTTON_LABELS = {
+        "A", "B", "X", "Y", "Left bumper", "Right bumper", "Left stick", "Right stick"
+    };
+    private static final int[] BUTTON_CODES = {96, 97, 99, 100, 102, 103, 106, 107};
+
+    public static final class ProfileFragment extends StreamSettings.SettingsFragment {
+        private SharedPreferences prefs;
+
+        @Override public void onCreatePreferences(Bundle state, String root) {
+            prefs = EchoGameProfile.editor(requireActivity(), requireArguments().getString("profile"));
+            getPreferenceManager().setPreferenceDataStore(
+                new EditProfileActivity.ProfilePreferenceFragment.InMemoryPreferenceDataStore(prefs));
+            super.onCreatePreferences(state, root);
+        }
+
+        @Override protected SharedPreferences getPrefs() { return prefs; }
+        @Override protected void reloadSettings() { }
+    }
+
+    private void scope(String id) {
+        if (id != null) EchoGameProfile.stored(activity, id);
+        if (!Objects.equals(profile, id)) {
+            profile = id;
+            dirty = true;
+        }
+    }
     public EchoSettingsBridge(FragmentActivity activity) { this.activity = activity; }
     public void invalidate() { dirty = true; }
 
@@ -33,15 +64,23 @@ public final class EchoSettingsBridge {
             Fragment restored = activity.getSupportFragmentManager().findFragmentByTag(TAG);
             if (restored instanceof StreamSettings.SettingsFragment)
                 fragment = (StreamSettings.SettingsFragment) restored;
+            if (fragment instanceof ProfileFragment) dirty = true;
         }
         if (dirty || fragment == null || !fragment.isAdded()
                 || fragment.getPreferenceScreen() == null) {
             if (fragment != null && fragment.isAdded())
                 activity.getSupportFragmentManager().beginTransaction()
                     .remove(fragment).commitNowAllowingStateLoss();
-            fragment = new StreamSettings.SettingsFragment(
-                PreferenceConfiguration.readPreferences(activity,
-                    PreferenceManager.getDefaultSharedPreferences(activity)));
+            if (profile == null) {
+                fragment = new StreamSettings.SettingsFragment(
+                    PreferenceConfiguration.readPreferences(activity,
+                        PreferenceManager.getDefaultSharedPreferences(activity)));
+            } else {
+                fragment = new ProfileFragment();
+                Bundle args = new Bundle();
+                args.putString("profile", profile);
+                fragment.setArguments(args);
+            }
             // A headless Fragment has no container. The original PreferenceScreen
             // initializes the same defaults, dependencies and change callbacks.
             activity.getSupportFragmentManager().beginTransaction()
@@ -114,7 +153,13 @@ public final class EchoSettingsBridge {
                 row.put("kind", "text");
                 row.put("value", ((EditTextPreference)p).getText());
             } else {
+                if (profile != null) continue;
                 row.put("kind", "action");
+            }
+            if (profile != null) {
+                SharedPreferences overrides = EchoGameProfile.stored(activity, profile);
+                row.put("overridden", overrides.contains(key) ||
+                    (customKey(key) != null && overrides.contains(customKey(key))));
             }
             out.add(row);
         }
@@ -127,6 +172,7 @@ public final class EchoSettingsBridge {
         for (EchoSettingsPages.Page page : EchoSettingsPages.ALL) {
             List<Map<String,Object>> basic = rows(f, page.basic);
             List<Map<String,Object>> advanced = rows(f, page.advanced);
+            if ("controller".equals(page.id)) appendMappings(advanced);
             if (basic.isEmpty() && advanced.isEmpty()) continue;
             Map<String,Object> data = new HashMap<>();
             data.put("id", page.id);
@@ -137,6 +183,66 @@ public final class EchoSettingsBridge {
             pages.add(data);
         }
         return pages;
+    }
+
+    private SharedPreferences mappingStore() {
+        return profile == null ? PreferenceManager.getDefaultSharedPreferences(activity)
+                               : EchoGameProfile.stored(activity, profile);
+    }
+
+    private int mapped(SharedPreferences prefs, int source) {
+        SharedPreferences defaults = PreferenceManager.getDefaultSharedPreferences(activity);
+        return prefs.getInt("echo_button_" + source, defaults.getInt("echo_button_" + source, source));
+    }
+
+    private void appendMappings(List<Map<String,Object>> rows) {
+        for (int i = 0; i < BUTTON_CODES.length; i++) {
+            int source = BUTTON_CODES[i];
+            String key = "echo_button_" + source;
+            List<Map<String,Object>> choices = new ArrayList<>();
+            for (int j = 0; j < BUTTON_CODES.length; j++)
+                choices.add(new HashMap<>(Map.of("label", BUTTON_LABELS[j],
+                                                "value", Integer.toString(BUTTON_CODES[j]))));
+            Map<String,Object> row = new HashMap<>(Map.of(
+                "key", key, "title", BUTTON_LABELS[i] + " button mapping", "kind", "choice",
+                "value", Integer.toString(mapped(mappingStore(), source)), "options", choices));
+            rows.add(row);
+        }
+    }
+
+    private void mapButton(String key, Object value) {
+        int source = Integer.parseInt(key.substring("echo_button_".length()));
+        int target = Integer.parseInt(String.valueOf(value));
+        if (java.util.Arrays.stream(BUTTON_CODES).noneMatch(code -> code == source) ||
+            java.util.Arrays.stream(BUTTON_CODES).noneMatch(code -> code == target))
+            throw new IllegalArgumentException("Invalid controller button");
+        SharedPreferences prefs = mappingStore();
+        SharedPreferences.Editor edit = prefs.edit();
+        int oldTarget = mapped(prefs, source);
+        for (int code : BUTTON_CODES) {
+            int mappedCode = mapped(prefs, code);
+            if (code == source) mappedCode = target;
+            else if (mappedCode == target) mappedCode = oldTarget;
+            edit.putInt("echo_button_" + code, mappedCode);
+        }
+        if (!edit.commit()) throw new IllegalStateException("Could not save button mapping");
+    }
+
+    private void changeProfile(String key, Object value) {
+        Map<String, ?> before = model().getPrefs().getAll();
+        change(key, value);
+        Map<String, ?> after = model().getPrefs().getAll();
+        SharedPreferences.Editor edit = EchoGameProfile.stored(activity, profile).edit();
+        for (Map.Entry<String, ?> entry : after.entrySet()) {
+            if (entry.getKey().equals(key) ||
+                !Objects.equals(before.get(entry.getKey()), entry.getValue()))
+                EchoGameProfile.put(edit, entry.getKey(), entry.getValue());
+        }
+        for (String removed : before.keySet()) {
+            if (!after.containsKey(removed)) edit.remove(removed);
+        }
+        if (!edit.commit()) throw new IllegalStateException("Could not save game profile");
+        dirty = true;
     }
 
     private Preference accessible(StreamSettings.SettingsFragment f, String key) {
@@ -197,8 +303,10 @@ public final class EchoSettingsBridge {
         // locale-independent value for its parser, as the engine expects.
         ((EditTextPreference)p).setText(raw);
         f.getPrefs().edit().putString(key, raw).apply();
-        dirty = true;
-        f = model();
+        if (profile == null) {
+            dirty = true;
+            f = model();
+        }
         ListPreference list = (ListPreference) accessible(f, target);
         String selected = raw;
         if ("list_fps".equals(target)) {
@@ -206,7 +314,11 @@ public final class EchoSettingsBridge {
             if (list.findIndexOfValue(selected) < 0 && list.findIndexOfValue(raw) >= 0)
                 selected = raw;
         }
-        select(list, selected);
+        if (profile != null && list.findIndexOfValue(selected) < 0) {
+            // The profile stores a custom dimension/FPS alongside its selected value.
+            // Rebuilding the preference tree after saving restores its dynamic entry.
+            f.getPrefs().edit().putString(target, selected).apply();
+        } else select(list, selected);
     }
 
     private void change(String key, Object value) {
@@ -239,11 +351,24 @@ public final class EchoSettingsBridge {
         try {
             switch (call.method) {
                 case "settingsSnapshot":
+                    scope(call.argument("profile"));
                     result.success(snapshot()); return true;
                 case "settingsChange":
-                    change(call.argument("key"), call.argument("value"));
+                    scope(call.argument("profile"));
+                    String key = call.argument("key");
+                    if (key != null && key.startsWith("echo_button_"))
+                        mapButton(key, call.argument("value"));
+                    else if (profile != null) changeProfile(key, call.argument("value"));
+                    else change(key, call.argument("value"));
+                    result.success(snapshot()); return true;
+                case "settingsResetProfile":
+                    scope(call.argument("profile"));
+                    if (!EchoGameProfile.stored(activity, profile).edit().clear().commit())
+                        throw new IllegalStateException("Could not reset game profile");
+                    dirty = true;
                     result.success(snapshot()); return true;
                 case "settingsAction":
+                    scope(null);
                     Preference p = accessible(model(), call.argument("key"));
                     if (p instanceof SeekBarPreference || p instanceof ListPreference
                             || p instanceof TwoStatePreference || p instanceof EditTextPreference)
@@ -254,6 +379,7 @@ public final class EchoSettingsBridge {
                 default: return false;
             }
         } catch (Exception ex) {
+            dirty = true;
             android.util.Log.e("EchoSettings", "Native preferences", ex);
             result.error("settings", ex instanceof IllegalArgumentException ?
                 ex.getMessage() : "Unable to load or save streaming settings.", null);

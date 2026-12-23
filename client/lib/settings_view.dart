@@ -23,12 +23,15 @@ const _icons = <String, IconData>{
 /// Flutter owns the visible settings, the native engine owns their values.
 class EchoSettingsView extends StatefulWidget {
   final bool demo, demoEnabled;
+  final String? gameName;
+  final Future<SettingsRows> Function()? reset;
   final ValueChanged<bool> onDemo;
   final Future<SettingsRows> Function() load;
   final Future<SettingsRows> Function(String key, Object value) change;
   final Future<SettingsRows> Function(String key) action;
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
-    required this.onDemo, required this.load, required this.change, required this.action});
+    required this.onDemo, required this.load, required this.change, required this.action,
+    this.gameName, this.reset});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
@@ -112,7 +115,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     final hub = selected == null;
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic']);
     final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
-    final title = hub ? 'Settings' : advanced ? 'Advanced settings' : _str(selected['title']);
+    final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
     return PopScope(
       canPop: hub,
       onPopInvokedWithResult: (didPop, result) { if (!didPop && !hub && !saving) back(); },
@@ -137,10 +140,19 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             if (hub) TextButton(onPressed: saving ? null : refresh, child: const Text('Retry')),
           ])),
           if (hub) ...[
-            card(SwitchListTile(contentPadding: EdgeInsets.zero, value: widget.demo,
+            if (widget.gameName == null) card(SwitchListTile(contentPadding: EdgeInsets.zero, value: widget.demo,
               onChanged: widget.demoEnabled && !saving ? widget.onDemo : null,
               title: const Text('Demo mode', style: TextStyle(fontWeight: FontWeight.w700)),
               subtitle: const Text('Use the sample game library'))),
+            if (widget.gameName != null) ...[
+              Text(widget.gameName!, style: Theme.of(context).textTheme.titleLarge),
+              const Text('Changes apply to this game on this device. Other settings use your global defaults.'),
+              if (widget.reset != null)
+                Align(alignment: Alignment.centerLeft, child: TextButton(
+                  onPressed: saving ? null : () => mutate(widget.reset!),
+                  child: const Text('Reset game settings to defaults'),
+                )),
+            ],
             const SizedBox(height: 10),
             if (loading) const Center(child: Padding(padding: EdgeInsets.all(22),
               child: CircularProgressIndicator())),
@@ -148,7 +160,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               routeTile(_icons[p['id']] ?? Icons.tune, _str(p['title']), _str(p['summary']),
                 () => open(_str(p['id']))),
             const SizedBox(height: 16),
-            Text('Nightshift Echo · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
+            if (widget.gameName == null) Text('Nightshift Echo · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
           ] else ...[
             for (final setting in rows) card(SettingControl(
               key: ValueKey(setting['key']), setting: setting,

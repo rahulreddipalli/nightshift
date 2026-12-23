@@ -70,6 +70,9 @@ public class EchoActivity extends FlutterFragmentActivity {
                                 intent.putExtra(Game.EXTRA_APP_ID, String.valueOf(gameId));
                             Boolean hdr = call.argument("hdr");
                             if (hdr != null) intent.putExtra(Game.EXTRA_APP_HDR, hdr);
+                            String profile = call.argument("profile");
+                            if (profile != null)
+                                intent.putExtra(com.limelight.preferences.EchoGameProfile.EXTRA, profile);
                             // Release the discovery poller before ShortcutTrampoline takes over.
                             origins.releaseForStream();
                             startActivity(intent);

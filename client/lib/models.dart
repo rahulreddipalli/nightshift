@@ -20,6 +20,9 @@ class Game {
   }
 }
 
+String gameProfileId(String hostId, String gameId) =>
+    sha256.convert(utf8.encode(jsonEncode([hostId, gameId]))).toString();
+
 class Library {
   final String hostName, hostUuid, hostAddress;
   final List<Game> games;

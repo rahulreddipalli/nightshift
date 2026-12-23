@@ -177,6 +177,7 @@ Future<void> launchStream(HostSettings s, Library lib, Game game) async {
     await const MethodChannel('nightshift/stream').invokeMethod('launch', {
       'hostName': lib.hostName, 'hostUuid': lib.hostUuid,
       'gameName': game.name, 'gameUuid': game.uuid, 'gameId': game.nativeId, 'hdr': game.hdr,
+      'profile': gameProfileId(lib.hostUuid, game.id),
     });
     return;
   }
@@ -196,9 +197,12 @@ Future<void> launchStream(HostSettings s, Library lib, Game game) async {
 
 List<Map<String,dynamic>> _settingsResult(List? raw) => (raw ?? const [])
     .map((row) => Map<String,dynamic>.from(row as Map)).toList();
-Future<List<Map<String,dynamic>>> streamSettingsSnapshot() async =>
-    _settingsResult(await _originChannel.invokeMethod<List>('settingsSnapshot'));
-Future<List<Map<String,dynamic>>> changeStreamSetting(String key, Object value) async =>
-    _settingsResult(await _originChannel.invokeMethod<List>('settingsChange', {'key': key, 'value': value}));
+Future<List<Map<String,dynamic>>> streamSettingsSnapshot({String? profile}) async =>
+    _settingsResult(await _originChannel.invokeMethod<List>('settingsSnapshot', {'profile': profile}));
+Future<List<Map<String,dynamic>>> changeStreamSetting(String key, Object value, {String? profile}) async =>
+    _settingsResult(await _originChannel.invokeMethod<List>('settingsChange',
+      {'key': key, 'value': value, 'profile': profile}));
+Future<List<Map<String,dynamic>>> resetStreamProfile(String profile) async =>
+    _settingsResult(await _originChannel.invokeMethod<List>('settingsResetProfile', {'profile': profile}));
 Future<List<Map<String,dynamic>>> invokeStreamSetting(String key) async =>
     _settingsResult(await _originChannel.invokeMethod<List>('settingsAction', {'key': key}));
