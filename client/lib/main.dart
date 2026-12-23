@@ -817,7 +817,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     return CustomScrollView(
       key: androidLayout ? const PageStorageKey('android-library') : null,
       slivers: [
-      if (!desktop) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 12), child: searchField())),
+      if (!desktop) SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, androidLayout ? 12 : 19), child: searchField())),
       if (androidLayout) SliverToBoxAdapter(child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
         child: Align(alignment: Alignment.centerLeft, child: FilterChip(
@@ -857,14 +857,14 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(showingFavourites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: secondaryText),
           const SizedBox(height: 14),
-          Text(showingFavourites && search.text.isEmpty ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          Text(showingFavourites && (!androidLayout || search.text.isEmpty) ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 9),
           if (!demo && library == null) FilledButton(onPressed: () => navigate(EchoPage.origin), child: const Text('Choose Origin'))
-          else if (search.text.isNotEmpty) TextButton(onPressed: search.clear, child: const Text('Clear search'))
-          else if (showingFavourites) TextButton(
+          else if (showingFavourites && (!androidLayout || search.text.isEmpty)) TextButton(
             onPressed: androidLayout ? () => setState(() => favouritesOnly = false) : () => navigate(EchoPage.library),
             child: const Text('Browse library'),
-          ),
+          )
+          else if (search.text.isNotEmpty) TextButton(onPressed: search.clear, child: const Text('Clear search')),
         ]),
       ))),
       if (filtered.isNotEmpty) SliverPadding(
