@@ -50,7 +50,6 @@ class AndroidWindow {
   bool get roomy =>
       secondary != null ||
       (!separatedHorizontally && primary.width >= 720 && primary.height >= 480);
-  bool get popout => roomy && trailing.width >= 352 && trailing.height >= 432;
   Rect get trailing => secondary ?? primary;
 
   Rect get libraryPane {
@@ -65,6 +64,19 @@ class AndroidWindow {
       Rect.fromLTRB(
           libraryPane.right, primary.top, primary.right, primary.bottom);
 }
+
+/// The right-aligned panel fits inside a single safe pane in every posture.
+Rect androidBubbleBounds(Rect pane) {
+  final horizontalInset = math.min(16.0, pane.width / 4);
+  final topInset = math.min(12.0, pane.height / 4);
+  final bottomInset = math.min(16.0, pane.height / 4);
+  final right = pane.right - horizontalInset;
+  final width = math.min(pane.width - 2 * horizontalInset, 480.0);
+  return Rect.fromLTRB(
+      right - width, pane.top + topInset, right, pane.bottom - bottomInset);
+}
+
+const androidBubbleRadius = 22.0;
 
 /// Keep the settings subtree at the same position in the widget tree on resize.
 /// The route owns focus and Back while the bounds adapt independently.
@@ -81,17 +93,12 @@ class AndroidSettingsPanel extends StatelessWidget {
     return SafeArea(
       child: LayoutBuilder(builder: (context, limits) {
         final window = AndroidWindow(limits.biggest, media);
-        final pane = window.trailing;
-        final width = math.min(pane.width - 32, 480.0);
-        final panel = window.popout
-            ? Rect.fromLTRB(pane.right - width - 16, pane.top + 8,
-                pane.right - 16, pane.bottom - 16)
-            : pane;
+        final panel = androidBubbleBounds(window.trailing);
         return Stack(children: [
           Positioned.fill(
               child: GestureDetector(
             excludeFromSemantics: true,
-            onTap: window.popout ? () => Navigator.of(context).pop() : null,
+            onTap: () => Navigator.of(context).pop(),
             child: const ColoredBox(color: Color(0x66000000)),
           )),
           Positioned.fromRect(
@@ -100,17 +107,14 @@ class AndroidSettingsPanel extends StatelessWidget {
               animation: animation,
               child: child,
               builder: (context, child) {
-                final reveal = window.popout
-                    ? Curves.easeOutCubic.transform(animation.value)
-                    : 1.0;
+                final reveal = Curves.easeOutCubic.transform(animation.value);
                 return Transform.scale(
                   alignment: Alignment.topRight,
                   scale: lerpDouble(.12, 1, reveal)!,
                   child: Opacity(
                     opacity: reveal,
                     child: ClipRRect(
-                      borderRadius:
-                          BorderRadius.circular(window.popout ? 22 : 0),
+                      borderRadius: BorderRadius.circular(androidBubbleRadius),
                       child: child,
                     ),
                   ),

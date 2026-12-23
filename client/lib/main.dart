@@ -912,7 +912,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
                     IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
                       icon: const Icon(Icons.settings_outlined)),
                   ]))
-                else buildTop(false, showSettings: window.secondary == null),
+                else buildTop(false, reserveSettings: !sideBySide),
                 if (error != null) Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(children: [
@@ -951,11 +951,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: Column(mainAxisSize: modalDetails && !landscapeDetails ? MainAxisSize.min : MainAxisSize.max, children: [
-                    if (window.secondary != null) Align(
-                      alignment: Alignment.centerRight,
-                      child: IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
-                        icon: const Icon(Icons.settings_outlined)),
-                    ),
+                    if (sideBySide) const SizedBox(height: 64),
                     if (selected == null)
                       const Expanded(child: Center(child: Text('Select a game')))
                     else if (modalDetails && !landscapeDetails)
@@ -971,13 +967,18 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
                 ))),
               )),
             ),
+          if (!window.compactLandscape && !covered) Positioned(
+            top: region.top + 12,
+            right: window.viewport.right - region.right + 16,
+            child: IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
+              icon: const Icon(Icons.settings_outlined)),
+          ),
           if (loaded && launching == null && !modalDetails)
             Positioned.fromRect(
               key: const ValueKey('origin-pane'),
               rect: region,
               child: originOverlay(originExpanded,
-                trailingCard: window.roomy || window.compactLandscape,
-                sidePanel: window.roomy && window.secondary == null),
+                trailingCard: window.roomy || window.compactLandscape),
             ),
           if (launching != null) Positioned.fromRect(
             rect: region,
@@ -993,7 +994,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     })));
   }
 
-  Widget buildTop(bool desktop, {bool showSettings = true}) => Padding(
+  Widget buildTop(bool desktop, {bool reserveSettings = false}) => Padding(
     padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
     child: Row(children: [
       if (androidLayout)
@@ -1010,9 +1011,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites)) const SizedBox(width: 12),
       if (!androidLayout || !demo)
         IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
-      if (androidLayout && showSettings)
-        IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
-          icon: const Icon(Icons.settings_outlined)),
+      if (reserveSettings) const SizedBox(width: 48),
     ]),
   );
   Future<void> openAndroidSettings({Game? game}) async {
@@ -1082,7 +1081,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   static const originCardBottom = 10.0;
   double get originCardHeight => 72.0 + 28.0 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2);
 
-  Widget originOverlay(bool expanded, {bool trailingCard = false, bool sidePanel = false}) =>
+  Widget originOverlay(bool expanded, {bool trailingCard = false}) =>
       LayoutBuilder(builder: (context, constraints) {
     final animationDuration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero : const Duration(milliseconds: 320);
@@ -1091,14 +1090,16 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       duration: animationDuration,
       curve: Curves.easeInOutCubic,
       builder: (context, progress, _) {
-        final bottom = originCardBottom * (1 - progress);
-        final inset = 20 * (1 - progress);
-        final height = originCardHeight + (constraints.maxHeight - originCardHeight) * progress;
-        final fullWidth = sidePanel ? constraints.maxWidth.clamp(0.0, 440.0).toDouble() : constraints.maxWidth;
-        final cardWidth = trailingCard
-            ? (constraints.maxWidth - 40).clamp(0.0, 340.0).toDouble()
-            : constraints.maxWidth - 40;
-        final width = cardWidth + (fullWidth - cardWidth) * progress;
+        final viewport = Offset.zero & constraints.biggest;
+        final cardWidth = (viewport.width - 40).clamp(0.0, trailingCard ? 340.0 : viewport.width).toDouble();
+        final collapsed = Rect.fromLTWH(
+          viewport.right - cardWidth - 20,
+          viewport.bottom - originCardBottom - originCardHeight,
+          cardWidth,
+          originCardHeight,
+        );
+        final bounds = Rect.lerp(collapsed, androidBubbleBounds(viewport), progress)!;
+        final radius = 14 + (androidBubbleRadius - 14) * progress;
         return Stack(children: [
           if (expanded || progress > 0) Positioned.fill(child: IgnorePointer(
             ignoring: !expanded,
@@ -1108,13 +1109,14 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
               child: ColoredBox(color: Colors.black.withValues(alpha: .42 * progress)),
             ),
           )),
-          Positioned(
-            width: width, right: inset, bottom: bottom, height: height,
+          Positioned.fromRect(
+            rect: bounds,
             child: Material(
+              key: const ValueKey('origin-bubble'),
               color: Color.lerp(surface, ink, progress),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14 * (1 - progress)),
-                side: BorderSide(color: edge.withValues(alpha: 1 - progress)),
+                borderRadius: BorderRadius.circular(radius),
+                side: const BorderSide(color: edge),
               ),
               clipBehavior: Clip.antiAlias,
               child: Stack(fit: StackFit.expand, children: [

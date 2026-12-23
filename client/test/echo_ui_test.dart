@@ -84,6 +84,11 @@ void main() {
     expect(find.text('Origins'), findsNothing);
     await tester.pumpAndSettle();
     expect(find.text('Origins'), findsOneWidget);
+    final origin = find.byKey(const ValueKey('origin-bubble'));
+    final tabletBounds = tester.getRect(origin);
+    expect(tabletBounds.top, greaterThan(0));
+    expect(tabletBounds.bottom, lessThan(600));
+    expect(tabletBounds.width, lessThan(800));
     expect(tester.element(library), same(libraryState));
     await tester.tap(find.byTooltip('Back to library'));
     await tester.pumpAndSettle();
@@ -130,8 +135,12 @@ void main() {
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
 
+    final settingsGear = find.byTooltip('Settings');
+    final gearPosition = tester.getCenter(settingsGear);
+    expect(gearPosition.dx, greaterThan(960));
     await tester.tap(find.widgetWithText(GameCard, 'Afterlight'));
     await tester.pumpAndSettle();
+    expect(tester.getCenter(settingsGear), gearPosition);
     final gameOptions = find.text('Adjust per game settings');
     expect(tester.getCenter(gameOptions).dx, greaterThan(600));
     await tester.tap(gameOptions);
@@ -142,11 +151,37 @@ void main() {
 
     tester.view.physicalSize = const Size(430, 800);
     await tester.pumpAndSettle();
-    expect(tester.getSize(toolbar).width, 430);
+    expect(tester.getRect(toolbar).left, 16);
+    expect(tester.getRect(toolbar).right, 414);
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(gameOptions, findsOneWidget);
     expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
+  });
+
+  testWidgets('Portrait Settings and Origins keep rounded bounds inside the library viewport', (tester) async {
+    tester.view.physicalSize = const Size(430, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    final settingsToolbar = find.widgetWithText(AppBar, 'Settings');
+    expect(tester.getRect(settingsToolbar).left, 16);
+    expect(tester.getRect(settingsToolbar).right, 414);
+    await tester.tapAt(const Offset(5, 450));
+    await tester.pumpAndSettle();
+    expect(settingsToolbar, findsNothing);
+
+    await tester.tap(find.text('Demo Origin'));
+    await tester.pumpAndSettle();
+    final origin = find.byKey(const ValueKey('origin-bubble'));
+    expect(tester.getRect(origin), const Rect.fromLTRB(16, 12, 414, 784));
+    final shape = tester.widget<Material>(origin).shape! as RoundedRectangleBorder;
+    expect(shape.borderRadius, BorderRadius.circular(22));
   });
 
   testWidgets('Book hinge separates the library and details; tabletop keeps a single pane', (tester) async {
