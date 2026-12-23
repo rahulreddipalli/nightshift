@@ -89,24 +89,18 @@ class _EchoScreenState extends State<EchoScreen>
   Game? launching, demoRetry;
   String? detailGameId;
   String? launchError, launchErrorGameId;
-  final viewportKey = GlobalKey();
-  final artworkKeys = <String, GlobalKey>{};
-  final launchArtworkKey = GlobalKey();
   final previewArtworkKey = GlobalKey();
   final desktopViewportKey = GlobalKey();
-  GlobalKey? detailArtworkKey;
-  Rect? detailSource;
-  late final detailAnimation = AnimationController(vsync: this);
-  bool detailsDismissed = false;
   bool settingsOpen = false;
   FocusNode? returnFocus;
-  Future<String>? detailQuality;
+  Future<StreamFormat>? detailQuality;
   String? qualityGameId;
   final libraryScroll = ScrollController();
   final Map<String, FocusNode> gameFocus = {};
   bool busy = false, loaded = false, demo = true, cancelled = false;
   int generation = 0, launchStep = 0;
   Game? demoSession;
+  StreamFormat? demoSessionFormat;
   bool demoFullscreen = false;
   Rect? cinematicSource;
   bool cinematicFromPreview = false;
@@ -155,7 +149,6 @@ class _EchoScreenState extends State<EchoScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     search.dispose();
-    detailAnimation.dispose();
     cinematic.dispose();
     demoMotion.dispose();
     libraryScroll.dispose();
@@ -335,7 +328,7 @@ class _EchoScreenState extends State<EchoScreen>
     }
     setState(() {
       generation++; busy = false; demo = value; error = null;
-      detailGameId = null; detailsDismissed = false; detailQuality = null;
+      detailGameId = null; detailQuality = null;
       status = demo ? 'Sleeping' : 'Not connected';
       if (page != EchoPage.settings) page = EchoPage.library; search.clear();
     });
@@ -452,7 +445,7 @@ class _EchoScreenState extends State<EchoScreen>
         resetDemoSession();
         selectedOrigin = host.uuid; demo = false; library = cached;
         libraryRecent = List.of(recent);
-        detailGameId = null; detailsDismissed = false; detailQuality = null;
+        detailGameId = null; detailQuality = null;
         status = host.online ? 'Checking connection' : 'Offline or sleeping';
         originError = null; error = null; page = EchoPage.library;
         discoveryTimer?.cancel();
@@ -564,7 +557,11 @@ class _EchoScreenState extends State<EchoScreen>
     final active = demoSession;
     if (active != null) {
       if (game.id == active.id) {
-        openDemoFullscreen(previewArtworkKey);
+        if (androidLayout) {
+          openInlineFullscreen();
+        } else {
+          openDemoFullscreen(previewArtworkKey);
+        }
         return;
       }
       final replace = await showDialog<bool>(
@@ -582,10 +579,7 @@ class _EchoScreenState extends State<EchoScreen>
       demoMotion.stop();
       setState(resetDemoSession);
     }
-    if (androidLayout) {
-      final focus = FocusManager.instance.primaryFocus;
-      returnFocus = focus == null || focus is FocusScopeNode ? gameCardFocus(game.id) : focus;
-    }
+    if (androidLayout) returnFocus = gameCardFocus(game.id);
     final mode = demo;
     final timeout = mode && demoWakeTimeout && status != 'Online';
     final s = settings;
@@ -616,25 +610,27 @@ class _EchoScreenState extends State<EchoScreen>
         }
         if (artworkReady != null) await artworkReady;
         if (!mounted || cancelled) return;
-        if (androidLayout && !MediaQuery.disableAnimationsOf(context)) {
-          final artwork = launchArtworkKey.currentContext;
-          final full = artworkBounds(launchArtworkKey, clip: false);
-          final visible = artworkBounds(launchArtworkKey);
-          if (artwork != null && full != null &&
-              (visible == null || full.height - visible.height > 1 || full.width - visible.width > 1)) {
-            await Scrollable.ensureVisible(
-              artwork, duration: const Duration(milliseconds: 180), curve: Curves.easeOut,
-            );
+        StreamFormat? format;
+        if (androidLayout) {
+          try {
+            format = await (detailQuality ?? effectiveStreamFormat(game));
+          } on PlatformException {
+            format = demoStreamFormat(game);
           }
         }
         if (!mounted || cancelled) return;
         demoMotion.value = 0;
         setState(() {
           demoSession = game;
+          demoSessionFormat = format;
           status = 'Online';
           recordPlay(game);
         });
-        openDemoFullscreen(launchArtworkKey);
+        if (androidLayout) {
+          openInlineFullscreen();
+        } else {
+          openDemoFullscreen(null);
+        }
         return;
       }
       // The embedded native launcher resolves the paired PC and wakes it if needed.
@@ -686,7 +682,7 @@ class _EchoScreenState extends State<EchoScreen>
     } finally {
       if (mounted) {
         setState(() { busy = false; launching = null; if (cancelled) status = demo ? 'Sleeping' : 'Connection cancelled'; });
-        if (!demoFullscreen) restoreGameFocus();
+        if (!demoFullscreen && detailGameId == null) restoreGameFocus();
       }
     }
   }
@@ -720,31 +716,29 @@ class _EchoScreenState extends State<EchoScreen>
     });
     return list;
   }
-  Future<Map<DemoSetting, String>> nativeQualityFor(Game game) async {
+  Future<StreamFormat> effectiveStreamFormat(Game game) async {
+    if (!embeddedStreaming) return demoStreamFormat(game);
     final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
     final quality = await streamLaunchQuality(id);
-    String displayNumber(num value) =>
-        value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
-    return {
-      DemoSetting.resolution: '${quality['width']} × ${quality['height']}',
-      DemoSetting.refreshRate: '${displayNumber(quality['fps']!)} Hz',
-      DemoSetting.bitrate: '${displayNumber(quality['bitrate']! / 1000)} Mbps',
-    };
+    return StreamFormat(
+      quality['width']!.toInt(), quality['height']!.toInt(),
+      quality['fps']!, quality['bitrate']! / 1000,
+    );
   }
 
-  Future<String> gameQualitySummary(Game game) async {
-    if (embeddedStreaming) {
-      final quality = await nativeQualityFor(game);
-      return DemoSetting.values.map((setting) => quality[setting]!).join(' · ');
-    }
+  StreamFormat demoStreamFormat(Game game) {
     String effective(DemoSetting setting) =>
         demoProfiles[game.id]?[setting] ?? demoDefaults[setting]!;
-    final resolution = switch (effective(DemoSetting.resolution)) {
-      '1080p' => '1920 × 1080',
-      '2160p' => '3840 × 2160',
-      _ => '2560 × 1440',
+    final (width, height) = switch (effective(DemoSetting.resolution)) {
+      '1080p' => (1920, 1080),
+      '2160p' => (3840, 2160),
+      _ => (2560, 1440),
     };
-    return '$resolution · ${effective(DemoSetting.refreshRate)} · ${effective(DemoSetting.bitrate)}';
+    return StreamFormat(
+      width, height,
+      num.parse(effective(DemoSetting.refreshRate).split(' ').first),
+      num.parse(effective(DemoSetting.bitrate).split(' ').first),
+    );
   }
 
   FocusNode gameCardFocus(String id) =>
@@ -763,15 +757,12 @@ class _EchoScreenState extends State<EchoScreen>
     });
   }
 
-  GlobalKey artworkKeyFor(Game game) => artworkKeys.putIfAbsent(game.id, GlobalKey.new);
-
-  Rect? artworkBounds(GlobalKey? key, {bool clip = true}) {
+  Rect? desktopArtworkBounds(GlobalKey? key) {
     final art = key?.currentContext?.findRenderObject();
-    final root = (androidLayout ? viewportKey : desktopViewportKey).currentContext?.findRenderObject();
+    final root = desktopViewportKey.currentContext?.findRenderObject();
     if (art is! RenderBox || root is! RenderBox || !art.attached || !root.attached ||
         !art.hasSize || !root.hasSize) return null;
     final bounds = art.localToGlobal(Offset.zero, ancestor: root) & art.size;
-    if (!clip) return bounds;
     final Object? viewport = RenderAbstractViewport.maybeOf(art);
     final visible = viewport is RenderBox && viewport.hasSize
         ? viewport.localToGlobal(Offset.zero, ancestor: root) & viewport.size
@@ -780,23 +771,10 @@ class _EchoScreenState extends State<EchoScreen>
     return clipped.isEmpty ? null : clipped;
   }
 
-  void playFromLibrary(Game game, GlobalKey? artwork) {
+  void playFromLibrary(Game game) {
     if (busy) return;
-    if (androidLayout) unawaited(detail(game, artwork: artwork));
+    if (androidLayout) unawaited(detail(game));
     unawaited(play(game));
-  }
-
-  void dismissDetails() {
-    if (detailGameId != null) {
-      if (detailAnimation.status == AnimationStatus.reverse) return;
-      final closingId = detailGameId;
-      setState(() => detailSource = artworkBounds(detailArtworkKey));
-      detailAnimation.animateBack(0, duration: androidExpandDuration(context)).then((_) {
-        if (mounted && detailGameId == closingId) clearDetails();
-      });
-    } else {
-      clearDetails();
-    }
   }
 
   void clearDetails() {
@@ -805,27 +783,19 @@ class _EchoScreenState extends State<EchoScreen>
     setState(() {
       detailGameId = null;
       detailQuality = null;
-      detailSource = null;
-      detailArtworkKey = null;
-      detailsDismissed = true;
     });
     restoreGameFocus();
   }
 
-  Future<void> detail(Game game, {GlobalKey? artwork}) async {
+  Future<void> detail(Game game) async {
     if (androidLayout) {
       if (busy) return;
       FocusManager.instance.primaryFocus?.unfocus();
       returnFocus = gameCardFocus(game.id);
       setState(() {
         detailGameId = game.id;
-        detailArtworkKey = artwork;
-        detailSource = artworkBounds(artwork);
         detailQuality = null;
-        detailsDismissed = false;
       });
-      detailAnimation.value = 0;
-      detailAnimation.animateTo(1, duration: androidExpandDuration(context));
       return;
     }
     await showModalBottomSheet<void>(
@@ -843,87 +813,73 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget gameDetails(Game game, {
     required VoidCallback onClose,
-    Future<String>? quality,
-    bool landscape = false,
+    String? quality,
     bool closeOnAction = false,
-    double bottomPadding = 0,
+    bool live = false,
   }) {
     final title = demoTitle(game);
     final pending = androidLayout && launching?.id == game.id;
-    final failed = androidLayout && launchErrorGameId == game.id ? launchError : null;
-    final art = ClipRRect(key: androidLayout && detailGameId == game.id ? launchArtworkKey : null, borderRadius: BorderRadius.circular(14),
-      child: AspectRatio(aspectRatio: landscape ? 1.55 : 2.1, child: GameArtwork(game: game)));
-    final actions = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(game.name, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -1)),
-      Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
-      if (title != null) ...[
-        const SizedBox(height: 8),
-        Text(title.description, style: const TextStyle(color: secondaryText, height: 1.4)),
-      ],
-      if (demo || embeddedStreaming) ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.tune),
-        title: Text(androidLayout ? 'Adjust per game settings' : 'Game Settings'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: pending ? null : () {
-          if (closeOnAction && embeddedStreaming) onClose();
-          editDemoGame(game);
+    final failed = androidLayout && launchErrorGameId == game.id;
+    final launchAction = FilledButton.icon(
+      autofocus: androidLayout,
+      onPressed: busy ? null : () {
+        if (closeOnAction) onClose();
+        unawaited(play(game));
+      },
+      icon: Icon(live ? Icons.fullscreen : Icons.play_arrow_rounded),
+      label: Text(live ? 'Fullscreen' : androidLayout ? 'Launch' : demo ? 'Try launch' : 'Play now'),
+    );
+    final buttons = Wrap(spacing: 10, runSpacing: 8, children: [
+      if (!pending && !failed) launchAction,
+      OutlinedButton.icon(
+        onPressed: pending ? null : () {
+          toggleFavorite(game);
+          if (closeOnAction) onClose();
         },
+        icon: Icon(favourites.contains(game.id) ? Icons.favorite : Icons.favorite_border),
+        label: Text(favourites.contains(game.id) ? 'Remove' : 'Favourite'),
       ),
-      if (quality != null) FutureBuilder<String>(
-        future: quality,
-        builder: (context, snapshot) => Text(
-          snapshot.data ?? (snapshot.hasError ? 'Stream settings unavailable' : 'Loading stream settings…'),
-          style: const TextStyle(color: secondaryText),
-        ),
-      ),
-      const SizedBox(height: 12),
-      if (failed != null) Text(failed, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      Wrap(spacing: 10, runSpacing: 8, children: [
-        FilledButton.icon(
-          autofocus: androidLayout && detailGameId == game.id,
-          onPressed: busy ? null : () {
-            if (closeOnAction) onClose();
-            if (androidLayout && detailGameId != game.id) unawaited(detail(game));
-            unawaited(play(game));
-          },
-          icon: pending
-              ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.play_arrow_rounded),
-          label: Text(pending ? (demo && launchStep == 0 ? 'Waking PC…' : 'Connecting…')
-              : failed != null ? 'Retry' : androidLayout ? 'Launch' : demo ? 'Try launch' : 'Play now'),
-        ),
-        if (pending && demo)
-          TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel')),
-        OutlinedButton.icon(
-          onPressed: pending ? null : () {
-            toggleFavorite(game);
-            if (closeOnAction) onClose();
-          },
-          icon: Icon(favourites.contains(game.id) ? Icons.favorite : Icons.favorite_border),
-          label: Text(favourites.contains(game.id) ? 'Remove' : 'Favourite'),
-        ),
-      ]),
     ]);
-    return SingleChildScrollView(
-      key: PageStorageKey('game-details-${game.id}'),
-      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomPadding),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        if (!androidLayout && closeOnAction) ...[
-          Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(
-            color: edge, borderRadius: BorderRadius.circular(3)))),
-          const SizedBox(height: 12),
-        ],
-        if (androidLayout) Align(
-          alignment: Alignment.centerRight,
-          child: IconButton(tooltip: 'Close game details', onPressed: pending ? null : onClose, icon: const Icon(Icons.close)),
+    return Align(
+      alignment: Alignment.topCenter,
+      heightFactor: androidLayout ? null : 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: SingleChildScrollView(
+          key: PageStorageKey('game-details-${game.id}'),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (!androidLayout) ...[
+              Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(
+                color: edge, borderRadius: BorderRadius.circular(3)))),
+              const SizedBox(height: 12),
+              ClipRRect(borderRadius: BorderRadius.circular(14),
+                child: AspectRatio(aspectRatio: 2.1, child: GameArtwork(game: game))),
+              const SizedBox(height: 12),
+            ],
+            Text(game.name, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -1)),
+            Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
+            if (quality != null) Padding(padding: const EdgeInsets.only(top: 6),
+              child: Text(quality, style: const TextStyle(color: secondaryText, fontSize: 13))),
+            if (androidLayout) ...[const SizedBox(height: 12), buttons],
+            if (title != null) ...[
+              const SizedBox(height: 12),
+              Text(title.description, style: const TextStyle(color: secondaryText, height: 1.4)),
+            ],
+            if (demo || embeddedStreaming) ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.tune),
+              title: Text(androidLayout ? 'Adjust per game settings' : 'Game Settings'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: pending ? null : () {
+                if (closeOnAction && embeddedStreaming) onClose();
+                editDemoGame(game);
+              },
+            ),
+            if (!androidLayout) ...[const SizedBox(height: 12), buttons],
+          ]),
         ),
-        if (landscape) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(flex: 2, child: art),
-          const SizedBox(width: 18),
-          Expanded(flex: 3, child: actions),
-        ]) else ...[art, const SizedBox(height: 12), actions],
-      ]),
+      ),
     );
   }
 
@@ -1006,28 +962,19 @@ class _EchoScreenState extends State<EchoScreen>
     return Scaffold(body: SafeArea(child: LayoutBuilder(builder: (context, limits) {
       final window = AndroidWindow(limits.biggest, media);
       final originExpanded = page == EchoPage.origin;
-      final visible = filteredGames();
-      final selected = games.where((game) => game.id == detailGameId).firstOrNull ??
-          (window.secondary != null && !detailsDismissed ? visible.firstOrNull : null);
-      final sideBySide = window.secondary != null;
-      final modalDetails = detailGameId != null && selected?.id == detailGameId;
-      final covered = launching != null || originExpanded || modalDetails || demoFullscreen;
+      final selected = games.where((game) => game.id == detailGameId).firstOrNull;
+      final covered = launching != null || originExpanded || selected != null;
       final region = window.trailing;
-      final detailPane = window.primary;
-      final detailBubble = androidBubbleBounds(detailPane, maxWidth: double.infinity);
-      final source = detailSource?.intersect(detailPane);
-      final showLaunchOverlay = launching != null && !modalDetails;
-      final landscapeDetails = detailBubble.width >= 520 &&
-          detailBubble.width > detailBubble.height;
+      final showLaunchOverlay = launching != null && selected == null;
 
-      Future<String>? quality;
+      Future<StreamFormat>? quality;
       if (selected != null) {
         final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), selected.id);
         if (id != qualityGameId) {
           qualityGameId = id;
           detailQuality = null;
         }
-        quality = detailQuality ??= gameQualitySummary(selected);
+        quality = detailQuality ??= effectiveStreamFormat(selected);
       }
       void back() {
         if (demoFullscreen) {
@@ -1037,7 +984,7 @@ class _EchoScreenState extends State<EchoScreen>
         } else if (originExpanded) {
           navigate(EchoPage.library);
         } else if (selected != null) {
-          dismissDetails();
+          clearDetails();
         }
       }
 
@@ -1048,7 +995,7 @@ class _EchoScreenState extends State<EchoScreen>
           actions: <Type, Action<Intent>>{
             DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { back(); return null; }),
           },
-          child: demoTransition(scene: Stack(key: viewportKey, children: [
+          child: Stack(children: [
           Positioned.fromRect(
             key: const ValueKey('library-pane'),
             rect: window.primary,
@@ -1057,7 +1004,7 @@ class _EchoScreenState extends State<EchoScreen>
               child: Column(children: [
                 androidLibraryToolbar(
                   compact: window.compactLandscape,
-                  reserveSettings: !sideBySide,
+                  reserveSettings: window.secondary == null,
                 ),
                 if (error != null) Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1071,63 +1018,21 @@ class _EchoScreenState extends State<EchoScreen>
                     }), icon: const Icon(Icons.close)),
                   ]),
                 ),
-                if (demoSession != null && (!demoFullscreen || cinematicFromPreview))
-                  demoPreview(height: window.compactLandscape ? 96 : 146),
+                if (demoSession != null && selected == null)
+                  demoResumeBar(demoSession!),
                 Expanded(child: loaded
                     ? libraryBody(false, compactLandscape: window.compactLandscape, wide: window.roomy)
                     : const Center(child: CircularProgressIndicator())),
               ]),
             ))),
           ),
-          if (sideBySide && !modalDetails)
-            Positioned.fromRect(
-              key: const ValueKey('details-pane'),
-              rect: region,
-              child: ExcludeSemantics(excluding: originExpanded || launching != null || demoFullscreen,
-                child: ExcludeFocus(excluding: originExpanded || launching != null || demoFullscreen, child: Column(children: [
-                  const SizedBox(height: 64),
-                  if (selected == null)
-                    const Expanded(child: Center(child: Text('Select a game')))
-                  else Expanded(child: gameDetails(
-                    selected, onClose: dismissDetails, quality: quality,
-                    bottomPadding: originCardHeight + originCardBottom,
-                  )),
-                ])),
-              ),
-            ),
-          if (modalDetails) ...[
-            Positioned.fill(child: AnimatedBuilder(
-              animation: detailAnimation,
-              child: GestureDetector(
-                excludeFromSemantics: true, onTap: launching == null ? dismissDetails : null,
-                child: const ColoredBox(color: Color(0x88000000)),
-              ),
-              builder: (context, child) => Opacity(
-                opacity: androidExpandCurve.transform(detailAnimation.value),
-                child: child,
-              ),
-            )),
-            AndroidGameBubble(
-              animation: detailAnimation,
-              source: source != null && !source.isEmpty ? source : null,
-              destination: detailBubble,
-              artwork: GameArtwork(game: selected!),
-              child: ExcludeSemantics(excluding: showLaunchOverlay || demoFullscreen, child: ExcludeFocus(
-                excluding: showLaunchOverlay || demoFullscreen,
-                child: FocusScope(child: Material(
-                  color: surface,
-                  child: gameDetails(selected, onClose: dismissDetails, quality: quality, landscape: landscapeDetails),
-                )),
-              )),
-            ),
-          ],
           if (!window.compactLandscape && !covered) Positioned(
             top: region.top + 12,
             right: window.viewport.right - region.right + 16,
             child: IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
               icon: const Icon(Icons.settings_outlined)),
           ),
-          if (loaded && launching == null && !modalDetails && !demoFullscreen)
+          if (loaded && launching == null && selected == null)
             Positioned.fromRect(
               key: const ValueKey('origin-pane'),
               rect: region,
@@ -1143,7 +1048,14 @@ class _EchoScreenState extends State<EchoScreen>
               child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
             ),
           ),
-        ]))),
+          if (selected != null) ...[
+            const Positioned.fill(child: ColoredBox(color: ink)),
+            Positioned.fromRect(
+              rect: window.primary,
+              child: androidGamePage(selected, quality!),
+            ),
+          ],
+        ])),
       );
     })));
   }
@@ -1409,11 +1321,10 @@ class _EchoScreenState extends State<EchoScreen>
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 28),
         sliver: SliverGrid(delegate: SliverChildBuilderDelegate((context, i) {
           final game = filtered[i];
-          final artwork = androidLayout ? artworkKeyFor(game) : null;
           return GameCard(key: ValueKey(game.id), game: game, favourite: favourites.contains(game.id),
-              artworkKey: artwork, focusNode: androidLayout ? gameCardFocus(game.id) : null,
-              onDetails: () => detail(game, artwork: artwork), onFavorite: () => toggleFavorite(game),
-              onPlay: busy ? null : () => playFromLibrary(game, artwork));
+              focusNode: androidLayout ? gameCardFocus(game.id) : null,
+              onDetails: () => detail(game), onFavorite: () => toggleFavorite(game),
+              onPlay: busy ? null : () => playFromLibrary(game));
         }, childCount: filtered.length, findChildIndexCallback: (key) {
           final index = filtered.indexWhere((game) => ValueKey(game.id) == key);
           return index < 0 ? null : index;
@@ -1546,14 +1457,144 @@ class _EchoScreenState extends State<EchoScreen>
         : content;
   }
 
+  Widget androidGamePage(Game game, Future<StreamFormat> quality) {
+    final live = demoSession?.id == game.id;
+    final pending = launching?.id == game.id;
+    final failure = launchErrorGameId == game.id ? launchError : null;
+    return FocusScope(
+      key: ValueKey('android-game-page-${game.id}'),
+      child: Material(
+        color: ink,
+        child: FutureBuilder<StreamFormat>(
+          future: quality,
+          builder: (context, snapshot) {
+            final format = (live ? demoSessionFormat : null) ?? snapshot.data;
+            return InlineGamePlayer(
+              aspectRatio: format?.aspectRatio ?? 16 / 9,
+              fullscreen: live && demoFullscreen,
+              artwork: GameArtwork(game: game, fit: BoxFit.contain),
+              video: live ? DemoScene(game: game, motion: demoMotion) : null,
+              details: gameDetails(
+                game, onClose: clearDetails, live: live,
+                quality: format?.summary ??
+                    (snapshot.hasError ? 'Stream settings unavailable' : 'Loading stream settings…'),
+              ),
+              controls: Stack(fit: StackFit.expand, children: [
+                if (live && !demoFullscreen && !demoDisconnected)
+                  Semantics(
+                    button: true, label: 'Expand player',
+                    child: GestureDetector(
+                      key: const ValueKey('expand-inline-player'),
+                      onTap: openInlineFullscreen,
+                      behavior: HitTestBehavior.opaque,
+                    ),
+                  ),
+                if (demoFullscreen && live)
+                  Align(alignment: Alignment.topLeft,
+                    child: IconButton.filledTonal(
+                      tooltip: 'Minimize', autofocus: true, onPressed: minimizeDemoSession,
+                      icon: const Icon(Icons.fullscreen_exit),
+                    )),
+                if (!demoFullscreen)
+                  Align(alignment: Alignment.topLeft,
+                    child: IconButton.filledTonal(
+                      tooltip: 'Back to library', onPressed: pending ? null : clearDetails,
+                      icon: const Icon(Icons.arrow_back),
+                    )),
+                if (live)
+                  Align(alignment: Alignment.topRight, child: demoSessionMenu()),
+                if (live && demoDisconnected)
+                  Center(child: Material(
+                    color: ink,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        children: [
+                          const Text('Connection interrupted'),
+                          TextButton(onPressed: toggleDemoConnection, child: const Text('Reconnect')),
+                        ],
+                      ),
+                    ),
+                  )),
+                if (pending || failure != null)
+                  Center(child: Material(
+                    color: ink.withValues(alpha: .9),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        children: [
+                          Text(failure ?? (cancelled ? 'Cancelling…'
+                              : demo && launchStep == 0 ? 'Waking PC…' : 'Connecting…')),
+                          if (failure != null)
+                            TextButton(onPressed: busy ? null : () => play(game), child: const Text('Retry'))
+                          else if (demo)
+                            TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel')),
+                        ],
+                      ),
+                    ),
+                  )),
+              ]),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget demoResumeBar(Game game) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    child: Material(
+      color: surface,
+      borderRadius: BorderRadius.circular(12),
+      child: ListTile(
+        dense: true,
+        title: Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        leading: const Icon(Icons.play_circle_outline),
+        trailing: const Text('Resume'),
+        onTap: busy ? null : () => detail(game),
+      ),
+    ),
+  );
+
+  void openInlineFullscreen() {
+    if (demoSession?.id != detailGameId) return;
+    if (!demoDisconnected && !demoMotion.isAnimating) demoMotion.repeat();
+    setState(() => demoFullscreen = true);
+  }
+
+  Widget demoSessionMenu() => PopupMenuButton<String>(
+    tooltip: 'Demo session controls',
+    icon: const Icon(Icons.more_vert),
+    style: IconButton.styleFrom(backgroundColor: ink),
+    onSelected: (choice) {
+      if (choice == 'end') {
+        endDemoSession();
+      } else {
+        toggleDemoConnection();
+      }
+    },
+    itemBuilder: (_) => [
+      PopupMenuItem(value: 'connection', child: Text(demoDisconnected ? 'Reconnect' : 'Simulate disconnect')),
+      const PopupMenuItem(value: 'end', child: Text('End stream')),
+    ],
+  );
+
   void closeLaunch() {
     if (!cancelled) setState(() { cancelled = true; status = 'Cancelling'; });
   }
 
-  void openDemoFullscreen(GlobalKey sourceKey) {
+  void openDemoFullscreen(GlobalKey? sourceKey) {
     if (demoSession == null) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    final source = artworkBounds(sourceKey);
+    final source = desktopArtworkBounds(sourceKey);
     final resuming = sourceKey == previewArtworkKey;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -1578,6 +1619,7 @@ class _EchoScreenState extends State<EchoScreen>
 
   void resetDemoSession() {
     demoSession = null;
+    demoSessionFormat = null;
     cinematicSource = null;
     cinematicFromPreview = false;
     demoFullscreen = false;
@@ -1591,7 +1633,6 @@ class _EchoScreenState extends State<EchoScreen>
       status = demoAutoSleep ? 'Sleeping' : 'Online';
       page = EchoPage.library;
     });
-    if (detailGameId != null) clearDetails();
   }
 
   void minimizeDemoSession() {
@@ -1601,14 +1642,13 @@ class _EchoScreenState extends State<EchoScreen>
       demoFullscreen = false;
       page = EchoPage.library;
     });
-    if (detailGameId != null) clearDetails();
   }
 
   void toggleDemoConnection() {
     setState(() => demoDisconnected = !demoDisconnected);
     if (demoDisconnected) {
       demoMotion.stop();
-    } else if (!MediaQuery.disableAnimationsOf(context)) {
+    } else if (androidLayout || !MediaQuery.disableAnimationsOf(context)) {
       demoMotion.repeat();
     }
   }
@@ -1671,21 +1711,7 @@ class _EchoScreenState extends State<EchoScreen>
             autofocus: true, tooltip: 'Minimize',
             onPressed: minimizeDemoSession, icon: const Icon(Icons.fullscreen_exit)),
           const SizedBox(width: 8),
-          PopupMenuButton<String>(
-            tooltip: 'Demo session controls',
-            icon: const Icon(Icons.more_vert),
-            onSelected: (choice) {
-              if (choice == 'end') {
-                endDemoSession();
-              } else {
-                toggleDemoConnection();
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'connection', child: Text(demoDisconnected ? 'Reconnect' : 'Simulate disconnect')),
-              const PopupMenuItem(value: 'end', child: Text('End stream')),
-            ],
-          ),
+          demoSessionMenu(),
         ])),
       ]),
     );

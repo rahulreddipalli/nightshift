@@ -79,6 +79,103 @@ class _Atmosphere extends CustomPainter {
       oldDelegate.progress != progress || oldDelegate.art != art;
 }
 
+class StreamFormat {
+  const StreamFormat(this.width, this.height, this.fps, this.bitrateMbps);
+
+  final int width;
+  final int height;
+  final num fps;
+  final num bitrateMbps;
+
+  double get aspectRatio => width / height;
+
+  String get summary =>
+      '$width × $height · ${_displayNumber(fps)} Hz · ${_displayNumber(bitrateMbps)} Mbps';
+
+  static String _displayNumber(num value) =>
+      value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
+class InlineGamePlayer extends StatelessWidget {
+  const InlineGamePlayer({
+    super.key,
+    required this.aspectRatio,
+    required this.fullscreen,
+    required this.artwork,
+    required this.video,
+    required this.details,
+    required this.controls,
+  });
+
+  static const transitionDuration = Duration(milliseconds: 320);
+  final double aspectRatio;
+  final bool fullscreen;
+  final Widget artwork;
+  final Widget? video;
+  final Widget details;
+  final Widget controls;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion ? Duration.zero : transitionDuration;
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = constraints.biggest;
+      final height = math.min(size.width / aspectRatio, size.height * .52);
+      final inline = Rect.fromCenter(
+        center: Offset(size.width / 2, height / 2),
+        width: height * aspectRatio,
+        height: height,
+      );
+      final bounds = Offset.zero & size;
+      final inlineControls = Rect.fromCenter(
+        center: inline.center,
+        width: math.min(size.width, math.max(inline.width, 160)),
+        height: inline.height,
+      );
+      return Stack(fit: StackFit.expand, children: [
+        ExcludeSemantics(
+          excluding: fullscreen,
+          child: ExcludeFocus(
+            excluding: fullscreen,
+            child:
+                Padding(padding: EdgeInsets.only(top: height), child: details),
+          ),
+        ),
+        AnimatedPositioned.fromRect(
+          duration: duration,
+          curve: Curves.easeInOutCubic,
+          rect: fullscreen ? bounds : inline,
+          child: ClipRect(
+            key: const ValueKey('game-player'),
+            child: ColoredBox(
+              color: Colors.black,
+              child: Stack(fit: StackFit.expand, children: [
+                if (video != null)
+                  Center(
+                      child:
+                          AspectRatio(aspectRatio: aspectRatio, child: video)),
+                IgnorePointer(
+                    child: AnimatedOpacity(
+                  duration: duration,
+                  opacity: video == null ? 1 : 0,
+                  child: artwork,
+                )),
+              ]),
+            ),
+          ),
+        ),
+        AnimatedPositioned.fromRect(
+          duration: duration,
+          curve: Curves.easeInOutCubic,
+          rect: fullscreen ? bounds : inlineControls,
+          child: controls,
+        ),
+      ]);
+    });
+  }
+}
+
 const demoLaunchDuration = Duration(milliseconds: 1700);
 const _fadeEnd = 550 / 1700;
 const _zoomEnd = 1500 / 1700;

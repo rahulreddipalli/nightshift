@@ -6,7 +6,8 @@ import 'demo.dart';
 
 class GameArtwork extends StatelessWidget {
   final Game game;
-  const GameArtwork({super.key, required this.game});
+  final BoxFit fit;
+  const GameArtwork({super.key, required this.game, this.fit = BoxFit.cover});
   static Future<ui.Image?>? _atlas;
   static ui.Image? _decodedAtlas;
   static bool get hasDecodedAtlas => _decodedAtlas != null;
@@ -28,19 +29,19 @@ class GameArtwork extends StatelessWidget {
     final demo = demoTitle(game);
     final data = game.art;
     if (data != null) {
-      return Image.memory(data, fit: BoxFit.cover, alignment: Alignment.center,
+      return Image.memory(data, fit: fit, alignment: Alignment.center,
           gaplessPlayback: true, errorBuilder: (_, error, stack) => fallback(game));
     }
     if (demo != null) {
       final atlas = _decodedAtlas;
       if (atlas != null) {
-        return CustomPaint(painter: _AtlasPainter(atlas, demo.art), size: Size.infinite);
+        return CustomPaint(painter: _AtlasPainter(atlas, demo.art, fit), size: Size.infinite);
       }
       return FutureBuilder<ui.Image?>(
         future: loadAtlas(),
         builder: (context, snapshot) {
           if (snapshot.data == null) return fallback(game);
-          return CustomPaint(painter: _AtlasPainter(snapshot.data!, demo.art), size: Size.infinite);
+          return CustomPaint(painter: _AtlasPainter(snapshot.data!, demo.art, fit), size: Size.infinite);
         },
       );
     }
@@ -67,15 +68,17 @@ class GameArtwork extends StatelessWidget {
 class _AtlasPainter extends CustomPainter {
   final ui.Image image;
   final int index;
-  _AtlasPainter(this.image, this.index);
+  final BoxFit fit;
+  _AtlasPainter(this.image, this.index, this.fit);
   @override
   void paint(Canvas canvas, Size size) {
     final w = image.width / 3.0, h = image.height / 2.0;
     final tile = Rect.fromLTWH((index % 3) * w, (index ~/ 3) * h, w, h);
-    final fitted = applyBoxFit(BoxFit.cover, tile.size, size);
+    final fitted = applyBoxFit(fit, tile.size, size);
     final centered = Alignment.center.inscribe(fitted.source, tile);
-    canvas.drawImageRect(image, centered, Offset.zero & size, Paint()..filterQuality = FilterQuality.medium);
+    final target = Alignment.center.inscribe(fitted.destination, Offset.zero & size);
+    canvas.drawImageRect(image, centered, target, Paint()..filterQuality = FilterQuality.medium);
   }
   @override
-  bool shouldRepaint(_AtlasPainter oldDelegate) => oldDelegate.image != image || oldDelegate.index != index;
+  bool shouldRepaint(_AtlasPainter oldDelegate) => oldDelegate.image != image || oldDelegate.index != index || oldDelegate.fit != fit;
 }
