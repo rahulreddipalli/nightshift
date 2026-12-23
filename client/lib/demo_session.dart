@@ -79,20 +79,22 @@ class _Atmosphere extends CustomPainter {
       oldDelegate.progress != progress || oldDelegate.art != art;
 }
 
+const demoLaunchDuration = Duration(milliseconds: 1700);
+const _fadeEnd = 550 / 1700;
+const _zoomEnd = 1500 / 1700;
+
 class DemoPlayerTransition extends StatelessWidget {
   const DemoPlayerTransition({
     super.key,
     required this.animation,
     required this.source,
-    required this.artwork,
-    required this.resuming,
+    required this.previewScene,
     required this.player,
   });
 
   final Animation<double> animation;
   final Rect? source;
-  final Widget artwork;
-  final bool resuming;
+  final Widget? previewScene;
   final Widget player;
 
   @override
@@ -108,34 +110,56 @@ class DemoPlayerTransition extends StatelessWidget {
             final viewport = Offset.zero & constraints.biggest;
             final visibleStart = start.intersect(viewport);
             if (visibleStart.isEmpty) return player!;
-            final expand = resuming
-                ? progress
-                : const Interval(0.30, 0.82).transform(progress);
-            final amount = androidExpandCurve.transform(expand);
-            final shape = BorderRadius.circular(14 * (1 - amount));
-            final rect = Rect.lerp(visibleStart, viewport, amount)!;
-            final reveal = const Interval(0.82, 1).transform(progress);
+            final preview = previewScene;
+            if (preview != null) {
+              final amount = androidExpandCurve.transform(progress);
+              return Stack(children: [
+                const Positioned.fill(child: ModalBarrier(dismissible: false)),
+                Positioned.fromRect(
+                  rect: Rect.lerp(visibleStart, viewport, amount)!,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14 * (1 - amount)),
+                    child: preview,
+                  ),
+                ),
+              ]);
+            }
+
+            final zoomTime =
+                const Interval(_fadeEnd, _zoomEnd).transform(progress);
+            final zoom = (math.exp(3.25 * zoomTime) - 1) / (math.exp(3.25) - 1);
+            final pivot = visibleStart.center;
+            final cover = math.max(
+              math.max(pivot.dx, viewport.right - pivot.dx) /
+                  (visibleStart.width / 2),
+              math.max(pivot.dy, viewport.bottom - pivot.dy) /
+                  (visibleStart.height / 2),
+            );
+            final scale = 1 + (cover - 1) * zoom;
+            final fade = const Interval(0, _fadeEnd, curve: Curves.easeInOut)
+                .transform(progress);
+            final reveal = const Interval(_zoomEnd, 1, curve: Curves.easeOut)
+                .transform(progress);
+
             return Stack(children: [
               const Positioned.fill(child: ModalBarrier(dismissible: false)),
-              if (!resuming && reveal > 0)
+              if (progress >= _zoomEnd)
                 Positioned.fill(
                     child: IgnorePointer(child: ExcludeFocus(child: player!))),
               Positioned.fromRect(
-                  rect: rect,
-                  child: ClipRRect(
-                    borderRadius: shape,
-                    child: resuming
-                        ? artwork
-                        : Stack(fit: StackFit.expand, children: [
-                            if (progress < 0.30) artwork,
-                            ColoredBox(
-                                color: Colors.black.withValues(
-                              alpha: progress < 0.30
-                                  ? progress / 0.30
-                                  : 1 - reveal,
-                            )),
-                          ]),
-                  )),
+                rect: Rect.fromCenter(
+                  center: pivot,
+                  width: visibleStart.width * scale,
+                  height: visibleStart.height * scale,
+                ),
+                child: ClipRRect(
+                  key: const ValueKey('demo-launch-artwork'),
+                  borderRadius: BorderRadius.circular(14 * (1 - zoom)),
+                  child: ColoredBox(
+                      color:
+                          Colors.black.withValues(alpha: fade * (1 - reveal))),
+                ),
+              ),
             ]);
           });
         },

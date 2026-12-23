@@ -11,6 +11,8 @@ import 'package:nightshift/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(GameArtwork.loadAtlas);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('Echo supports offline testing without Origin', (tester) async {
@@ -54,8 +56,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 750));
     }
     final player = find.byKey(const ValueKey('demo-fullscreen'));
+    final artwork = find.byKey(const ValueKey('demo-launch-artwork'));
+    await tester.pump();
+    expect(artwork, findsOneWidget);
     expect(player, findsNothing);
-    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pump(const Duration(milliseconds: 1499));
+    expect(player, findsNothing);
+    await tester.pump(const Duration(milliseconds: 201));
     expect(player, findsOneWidget);
     expect(find.text('Wake Origin'), findsNothing);
 
@@ -93,6 +100,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(player, findsNothing);
     expect(preview, findsNothing);
+  });
+
+  testWidgets('Launch fades in place, accelerates around the art and covers the viewport before revealing', (tester) async {
+    final plate = find.byKey(const ValueKey('demo-launch-artwork'));
+    final player = find.byKey(const ValueKey('demo-fullscreen'));
+    final color = find.descendant(of: plate, matching: find.byType(ColoredBox));
+
+    for (final (size, source) in [
+      (const Size(430, 900), const Rect.fromLTWH(28, 142, 374, 192)),
+      (const Size(820, 380), const Rect.fromLTWH(36, 88, 286, 180)),
+      (const Size(1024, 700), const Rect.fromLTWH(55, 104, 400, 248)),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      Future<void> at(int milliseconds) => tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: DemoPlayerTransition(
+          animation: AlwaysStoppedAnimation(milliseconds / demoLaunchDuration.inMilliseconds),
+          source: source,
+          previewScene: null,
+          player: const SizedBox.expand(),
+        ),
+      ));
+
+      await at(275);
+      expect(tester.getRect(plate), source);
+      expect(tester.widget<ColoredBox>(color).color.a, closeTo(0.5, 0.002));
+      await at(550);
+      expect(tester.getRect(plate), source);
+      expect(tester.widget<ColoredBox>(color).color, Colors.black);
+
+      await at(750);
+      final early = tester.getRect(plate);
+      await at(950);
+      final middle = tester.getRect(plate);
+      await at(1150);
+      final late = tester.getRect(plate);
+      expect(late.width - middle.width, greaterThan(middle.width - early.width));
+      expect(late.center.dx, closeTo(source.center.dx, 0.001));
+      expect(late.center.dy, closeTo(source.center.dy, 0.001));
+      expect(late.width / late.height, closeTo(source.width / source.height, 0.001));
+
+      await at(1499);
+      expect(player, findsNothing);
+      await at(1500);
+      expect(tester.getRect(plate).left, lessThanOrEqualTo(0.001));
+      expect(tester.getRect(plate).top, lessThanOrEqualTo(0.001));
+      expect(tester.getRect(plate).right, greaterThanOrEqualTo(size.width - 0.001));
+      expect(tester.getRect(plate).bottom, greaterThanOrEqualTo(size.height - 0.001));
+      expect(tester.widget<ColoredBox>(color).color, Colors.black);
+      expect(player, findsOneWidget);
+      await at(1600);
+      expect(tester.widget<ColoredBox>(color).color.a, lessThan(1));
+      await at(1700);
+      expect(plate, findsNothing);
+      expect(tester.getRect(player), Offset.zero & size);
+    }
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
   });
 
   testWidgets('Android opens Settings and Origins from the library and filters favourites', (tester) async {
@@ -325,7 +391,9 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
-    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pump();
+    await tester.pump(demoLaunchDuration);
+    expect(find.byKey(const ValueKey('demo-fullscreen')), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(tester.widgetList<GameCard>(cards).map((card) => card.game.id).toList(), original);
@@ -407,6 +475,7 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
+    await tester.pump();
     expect(find.byKey(const ValueKey('demo-fullscreen')), findsOneWidget);
     await tester.tap(find.byTooltip('Minimize'));
     await tester.pumpAndSettle();

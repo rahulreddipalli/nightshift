@@ -8,13 +8,17 @@ class GameArtwork extends StatelessWidget {
   final Game game;
   const GameArtwork({super.key, required this.game});
   static Future<ui.Image?>? _atlas;
-  static Future<ui.Image?> loadAtlas() async {
+  static ui.Image? _decodedAtlas;
+  static bool get hasDecodedAtlas => _decodedAtlas != null;
+  static Future<ui.Image?> loadAtlas() => _atlas ??= _decodeAtlas();
+
+  static Future<ui.Image?> _decodeAtlas() async {
     try {
       final data = await rootBundle.load('assets/demo.webp');
       final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
       final frame = await codec.getNextFrame();
       codec.dispose();
-      return frame.image;
+      return _decodedAtlas = frame.image;
     } catch (_) {
       return null;
     }
@@ -28,8 +32,12 @@ class GameArtwork extends StatelessWidget {
           gaplessPlayback: true, errorBuilder: (_, error, stack) => fallback(game));
     }
     if (demo != null) {
+      final atlas = _decodedAtlas;
+      if (atlas != null) {
+        return CustomPaint(painter: _AtlasPainter(atlas, demo.art), size: Size.infinite);
+      }
       return FutureBuilder<ui.Image?>(
-        future: _atlas ??= loadAtlas(),
+        future: loadAtlas(),
         builder: (context, snapshot) {
           if (snapshot.data == null) return fallback(game);
           return CustomPaint(painter: _AtlasPainter(snapshot.data!, demo.art), size: Size.infinite);

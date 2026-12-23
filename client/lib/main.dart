@@ -598,6 +598,9 @@ class _EchoScreenState extends State<EchoScreen>
     });
     try {
       if (mode) {
+        final artworkReady = androidLayout && !GameArtwork.hasDecodedAtlas
+            ? GameArtwork.loadAtlas()
+            : null;
         for (int i = 0; i < 3; i++) {
           if (!mounted || cancelled) return;
           setState(() => launchStep = i);
@@ -609,6 +612,19 @@ class _EchoScreenState extends State<EchoScreen>
               showLaunchError(game, 'Demo Origin did not wake.');
             });
             return;
+          }
+        }
+        if (artworkReady != null) await artworkReady;
+        if (!mounted || cancelled) return;
+        if (androidLayout && !MediaQuery.disableAnimationsOf(context)) {
+          final artwork = launchArtworkKey.currentContext;
+          final full = artworkBounds(launchArtworkKey, clip: false);
+          final visible = artworkBounds(launchArtworkKey);
+          if (artwork != null && full != null &&
+              (visible == null || full.height - visible.height > 1 || full.width - visible.width > 1)) {
+            await Scrollable.ensureVisible(
+              artwork, duration: const Duration(milliseconds: 180), curve: Curves.easeOut,
+            );
           }
         }
         if (!mounted || cancelled) return;
@@ -749,12 +765,13 @@ class _EchoScreenState extends State<EchoScreen>
 
   GlobalKey artworkKeyFor(Game game) => artworkKeys.putIfAbsent(game.id, GlobalKey.new);
 
-  Rect? artworkBounds(GlobalKey? key) {
+  Rect? artworkBounds(GlobalKey? key, {bool clip = true}) {
     final art = key?.currentContext?.findRenderObject();
     final root = (androidLayout ? viewportKey : desktopViewportKey).currentContext?.findRenderObject();
     if (art is! RenderBox || root is! RenderBox || !art.attached || !root.attached ||
         !art.hasSize || !root.hasSize) return null;
     final bounds = art.localToGlobal(Offset.zero, ancestor: root) & art.size;
+    if (!clip) return bounds;
     final Object? viewport = RenderAbstractViewport.maybeOf(art);
     final visible = viewport is RenderBox && viewport.hasSize
         ? viewport.localToGlobal(Offset.zero, ancestor: root) & viewport.size
@@ -1539,7 +1556,9 @@ class _EchoScreenState extends State<EchoScreen>
     FocusManager.instance.primaryFocus?.unfocus();
     final source = artworkBounds(sourceKey);
     final resuming = sourceKey == previewArtworkKey;
-    final duration = androidExpandDuration(context);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : resuming ? androidExpandDuration(context) : demoLaunchDuration;
     if (duration == Duration.zero || source == null) {
       cinematic.value = 1;
     } else {
@@ -1663,8 +1682,8 @@ class _EchoScreenState extends State<EchoScreen>
     );
     return DemoPlayerTransition(
       animation: cinematic, source: cinematicSource,
-      resuming: cinematicFromPreview, player: player,
-      artwork: cinematicFromPreview ? DemoScene(game: game, motion: demoMotion) : GameArtwork(game: game),
+      previewScene: cinematicFromPreview ? DemoScene(game: game, motion: demoMotion) : null,
+      player: player,
     );
   }
 
