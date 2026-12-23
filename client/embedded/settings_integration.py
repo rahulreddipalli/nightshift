@@ -78,7 +78,7 @@ def patch_settings(artemis: Path) -> None:
             initializePreferences();
         }""", """        public void onCreatePreferences(Bundle bundle, String s) {
             if (prevPrefConfig == null)
-                prevPrefConfig = PreferenceConfiguration.readPreferences(requireActivity());
+                prevPrefConfig = PreferenceConfiguration.readPreferences(requireActivity(), getPrefs());
             initializePreferences();
             // ProfilePreferenceFragment overrides the preference store and view;
             // keep that separate in-memory profile editor untouched.
