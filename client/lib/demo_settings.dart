@@ -14,11 +14,10 @@ enum DemoSetting {
 }
 
 class DemoSettings {
-  final _preferences = SharedPreferencesAsync();
-
   Future<String?> read(String key) async {
     try {
-      return await _preferences.getString('echo.demo.$key');
+      final preferences = await SharedPreferences.getInstance();
+      return preferences.getString('echo.demo.$key');
     } catch (_) {
       return null;
     }
@@ -26,11 +25,11 @@ class DemoSettings {
 
   Future<void> save(String key, String? value) async {
     final name = 'echo.demo.$key';
-    if (value == null) {
-      await _preferences.remove(name);
-    } else {
-      await _preferences.setString(name, value);
-    }
+    final preferences = await SharedPreferences.getInstance();
+    final saved = value == null
+        ? await preferences.remove(name)
+        : await preferences.setString(name, value);
+    if (!saved) throw StateError('Could not write $name');
   }
 }
 
@@ -48,32 +47,34 @@ class DemoQualityFields extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final setting in DemoSetting.values)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: InputDecorator(
-            decoration: InputDecoration(labelText: setting.label),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                isDense: true,
-                isExpanded: true,
-                value: values[setting] ?? (defaults == null ? setting.defaultValue : ''),
-                items: [
-                  if (defaults != null)
-                    DropdownMenuItem(
-                      value: '',
-                      child: Text('Use default (${defaults![setting]})'),
-                    ),
-                  for (final option in setting.options)
-                    DropdownMenuItem(value: option, child: Text(option)),
-                ],
-                onChanged: (value) => onChanged(setting, value == '' ? null : value),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final setting in DemoSetting.values)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: InputDecorator(
+                decoration: InputDecoration(labelText: setting.label),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isDense: true,
+                    isExpanded: true,
+                    value: values[setting] ??
+                        (defaults == null ? setting.defaultValue : ''),
+                    items: [
+                      if (defaults != null)
+                        DropdownMenuItem(
+                          value: '',
+                          child: Text('Use default (${defaults![setting]})'),
+                        ),
+                      for (final option in setting.options)
+                        DropdownMenuItem(value: option, child: Text(option)),
+                    ],
+                    onChanged: (value) =>
+                        onChanged(setting, value == '' ? null : value),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-    ],
-  );
+        ],
+      );
 }
