@@ -898,21 +898,10 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             child: IgnorePointer(ignoring: covered, child: ExcludeSemantics(excluding: covered, child: ExcludeFocus(
               excluding: covered,
               child: Column(children: [
-                if (window.compactLandscape)
-                  Padding(padding: const EdgeInsets.fromLTRB(12, 4, 8, 6), child: Row(children: [
-                    const EchoBrand(),
-                    const SizedBox(width: 12),
-                    Expanded(child: searchField()),
-                    favouritesFilter(iconOnly: true),
-                    if (!demo) IconButton(
-                      tooltip: 'Refresh library',
-                      onPressed: busy ? null : () => sync(showError: true),
-                      icon: const Icon(Icons.sync_rounded),
-                    ),
-                    IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
-                      icon: const Icon(Icons.settings_outlined)),
-                  ]))
-                else buildTop(false, reserveSettings: !sideBySide),
+                androidLibraryToolbar(
+                  compact: window.compactLandscape,
+                  reserveSettings: !sideBySide,
+                ),
                 if (error != null) Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(children: [
@@ -994,12 +983,28 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     })));
   }
 
-  Widget buildTop(bool desktop, {bool reserveSettings = false}) => Padding(
+  Widget androidLibraryToolbar({required bool compact, required bool reserveSettings}) => Padding(
+    padding: EdgeInsets.fromLTRB(compact ? 12 : 20, compact ? 4 : 12, compact ? 8 : 16, compact ? 6 : 12),
+    child: Row(children: [
+      Expanded(child: searchField()),
+      if (compact) favouritesFilter(iconOnly: true),
+      if (!demo) IconButton(
+        tooltip: 'Refresh library',
+        onPressed: busy ? null : () => sync(showError: true),
+        icon: const Icon(Icons.sync_rounded),
+      ),
+      if (compact)
+        IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
+          icon: const Icon(Icons.settings_outlined))
+      else if (reserveSettings)
+        const SizedBox(width: 48),
+    ]),
+  );
+
+  Widget buildTop(bool desktop) => Padding(
     padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
     child: Row(children: [
-      if (androidLayout)
-        const Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: EchoBrand()))
-      else if (!desktop) const EchoBrand() else Text(switch (page) {
+      if (!desktop) const EchoBrand() else Text(switch (page) {
         EchoPage.library => 'Library', EchoPage.favorites => 'Favourites',
         EchoPage.origin => 'Origin', EchoPage.settings => 'Settings',
       }, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
@@ -1009,9 +1014,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites))
         SizedBox(width: 236, child: searchField()),
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites)) const SizedBox(width: 12),
-      if (!androidLayout || !demo)
-        IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
-      if (reserveSettings) const SizedBox(width: 48),
+      IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
     ]),
   );
   Future<void> openAndroidSettings({Game? game}) async {
@@ -1186,10 +1189,20 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       controller: androidLayout ? libraryScroll : null,
       key: androidLayout ? const PageStorageKey('android-library') : null,
       slivers: [
-      if (!desktop && !compactLandscape) SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, androidLayout ? 12 : 19), child: searchField())),
+      if (!androidLayout && !desktop) SliverToBoxAdapter(child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 19), child: searchField(),
+      )),
       if (androidLayout && !compactLandscape) SliverToBoxAdapter(child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-        child: Align(alignment: Alignment.centerLeft, child: favouritesFilter()),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            favouritesFilter(),
+            if (demo) const _Tag('DEMO', icon: Icons.science_outlined),
+          ],
+        ),
       )),
       if (showHero) SliverToBoxAdapter(child: Padding(
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 26),

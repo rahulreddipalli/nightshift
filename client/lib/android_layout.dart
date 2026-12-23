@@ -50,6 +50,8 @@ class AndroidWindow {
   bool get roomy =>
       secondary != null ||
       (!separatedHorizontally && primary.width >= 720 && primary.height >= 480);
+  bool get fullScreenSettings =>
+      compactLandscape && secondary == null && !separatedHorizontally;
   Rect get trailing => secondary ?? primary;
 
   Rect get libraryPane {
@@ -93,12 +95,14 @@ class AndroidSettingsPanel extends StatelessWidget {
     return SafeArea(
       child: LayoutBuilder(builder: (context, limits) {
         final window = AndroidWindow(limits.biggest, media);
-        final panel = androidBubbleBounds(window.trailing);
+        final fullscreen = window.fullScreenSettings;
+        final panel =
+            fullscreen ? window.trailing : androidBubbleBounds(window.trailing);
         return Stack(children: [
           Positioned.fill(
               child: GestureDetector(
             excludeFromSemantics: true,
-            onTap: () => Navigator.of(context).pop(),
+            onTap: fullscreen ? null : () => Navigator.of(context).pop(),
             child: const ColoredBox(color: Color(0x66000000)),
           )),
           Positioned.fromRect(
@@ -110,11 +114,12 @@ class AndroidSettingsPanel extends StatelessWidget {
                 final reveal = Curves.easeOutCubic.transform(animation.value);
                 return Transform.scale(
                   alignment: Alignment.topRight,
-                  scale: lerpDouble(.12, 1, reveal)!,
+                  scale: fullscreen ? 1.0 : lerpDouble(.12, 1, reveal)!,
                   child: Opacity(
                     opacity: reveal,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(androidBubbleRadius),
+                      borderRadius: BorderRadius.circular(
+                          fullscreen ? 0 : androidBubbleRadius),
                       child: child,
                     ),
                   ),

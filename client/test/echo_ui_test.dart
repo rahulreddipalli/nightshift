@@ -77,6 +77,8 @@ void main() {
     final library = find.byKey(const PageStorageKey('android-library'));
     final card = find.widgetWithText(ListTile, 'Demo Origin');
     expect(tester.getRect(library).bottom, greaterThan(tester.getRect(card).bottom));
+    expect(find.byType(EchoBrand), findsNothing);
+    final searchPosition = tester.getTopLeft(find.byType(TextField));
     final libraryState = tester.element(library);
     await tester.tap(card);
     await tester.pump();
@@ -105,6 +107,8 @@ void main() {
     scroll.jumpTo(scroll.maxScrollExtent);
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(GameCard).last).bottom, lessThan(tester.getRect(card).top));
+    expect(tester.getTopLeft(find.byType(TextField)), searchPosition);
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
   });
 
   testWidgets('Short landscape puts search and favourites above the game grid', (tester) async {
@@ -117,6 +121,12 @@ void main() {
 
     expect(find.byType(HeroBanner), findsNothing);
     expect(find.byTooltip('Favourites'), findsOneWidget);
+    expect(find.byType(EchoBrand), findsNothing);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(AppBar)), const Rect.fromLTWH(0, 0, 820, 56));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     final game = find.widgetWithText(GameCard, 'Afterlight');
     await tester.tap(game);
     await tester.pumpAndSettle();
@@ -153,6 +163,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getRect(toolbar).left, 16);
     expect(tester.getRect(toolbar).right, 414);
+
+    tester.view.physicalSize = const Size(820, 380);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(toolbar), const Rect.fromLTWH(0, 0, 820, 56));
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(gameOptions, findsOneWidget);
