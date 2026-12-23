@@ -22,7 +22,7 @@ const _icons = <String, IconData>{
 
 /// Flutter owns the visible settings, the native engine owns their values.
 class EchoSettingsView extends StatefulWidget {
-  final bool demo, demoEnabled;
+  final bool demo, demoEnabled, useToolbar;
   final String? gameName;
   final Future<SettingsRows> Function()? reset;
   final ValueChanged<bool> onDemo;
@@ -31,7 +31,7 @@ class EchoSettingsView extends StatefulWidget {
   final Future<SettingsRows> Function(String key) action;
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
     required this.onDemo, required this.load, required this.change, required this.action,
-    this.gameName, this.reset});
+    this.gameName, this.reset, this.useToolbar = false});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
@@ -116,25 +116,24 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic']);
     final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
     final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
-    return PopScope(
-      canPop: hub,
-      onPopInvokedWithResult: (didPop, result) { if (!didPop && !hub && !saving) back(); },
-      child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+    final content = ListView(controller: scroll, padding: EdgeInsets.fromLTRB(20, widget.useToolbar ? 12 : 4, 20, 28),
         children: [
-          Row(children: [
-            if (!hub) ...[
-              IconButton(tooltip: advanced ? 'Back to category' : 'Back to settings',
-                onPressed: saving ? null : back, icon: const Icon(Icons.arrow_back_rounded)),
-              const SizedBox(width: 4),
-            ],
-            Expanded(child: Text(title, style: const TextStyle(fontSize: 32,
-                fontWeight: FontWeight.w800, letterSpacing: -1.2))),
-            if (saving) const SizedBox(width: 18, height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2)),
-          ]),
-          if (!hub && advanced) Padding(padding: const EdgeInsets.only(left: 52, top: 3),
-            child: Text(_str(selected['title']), style: TextStyle(color: colors.onSurfaceVariant))),
-          const SizedBox(height: 18),
+          if (!widget.useToolbar) ...[
+            Row(children: [
+              if (!hub) ...[
+                IconButton(tooltip: advanced ? 'Back to category' : 'Back to settings',
+                  onPressed: saving ? null : back, icon: const Icon(Icons.arrow_back_rounded)),
+                const SizedBox(width: 4),
+              ],
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 32,
+                  fontWeight: FontWeight.w800, letterSpacing: -1.2))),
+              if (saving) const SizedBox(width: 18, height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2)),
+            ]),
+            if (!hub && advanced) Padding(padding: const EdgeInsets.only(left: 52, top: 3),
+              child: Text(_str(selected['title']), style: TextStyle(color: colors.onSurfaceVariant))),
+            const SizedBox(height: 18),
+          ],
           if (error != null) card(Row(children: [
             Expanded(child: Text(error!, style: TextStyle(color: colors.error))),
             if (hub) TextButton(onPressed: saving ? null : refresh, child: const Text('Retry')),
@@ -145,7 +144,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               title: const Text('Demo mode', style: TextStyle(fontWeight: FontWeight.w700)),
               subtitle: const Text('Use the sample game library'))),
             if (widget.gameName != null) ...[
-              Text(widget.gameName!, style: Theme.of(context).textTheme.titleLarge),
+              if (!widget.useToolbar) Text(widget.gameName!, style: Theme.of(context).textTheme.titleLarge),
               const Text('Changes apply to this game on this device. Other settings use your global defaults.'),
               if (widget.reset != null)
                 Align(alignment: Alignment.centerLeft, child: TextButton(
@@ -171,7 +170,42 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               routeTile(Icons.tune, 'Advanced settings', '', () => open(category, advancedPage: true)),
           ],
         ],
-      ),
+      );
+    final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
+    final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
+    return PopScope(
+      canPop: hub && !saving,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && !hub && !saving) back();
+      },
+      child: widget.useToolbar ? Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: backLabel,
+            icon: const BackButtonIcon(),
+            onPressed: saving ? null : () {
+              if (hub) {
+                Navigator.of(context).maybePop();
+              } else {
+                back();
+              }
+            },
+          ),
+          title: subtitle == null ? Text(title) : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title),
+              Text(subtitle, style: Theme.of(context).textTheme.bodySmall,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+          actions: [
+            if (saving) const Padding(padding: EdgeInsets.only(right: 20),
+              child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+          ],
+        ),
+        body: SafeArea(child: content),
+      ) : content,
     );
   }
 }

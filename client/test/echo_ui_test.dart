@@ -72,11 +72,20 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Demo Origin'));
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final card = find.widgetWithText(ListTile, 'Demo Origin');
+    expect(tester.getRect(library).bottom, greaterThan(tester.getRect(card).bottom));
+    final libraryState = tester.element(library);
+    await tester.tap(card);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Origins'), findsNothing);
     await tester.pumpAndSettle();
     expect(find.text('Origins'), findsOneWidget);
+    expect(tester.element(library), same(libraryState));
     await tester.tap(find.byTooltip('Back to library'));
     await tester.pumpAndSettle();
+    expect(tester.element(library), same(libraryState));
 
     await tester.tap(find.widgetWithText(FilterChip, 'Favourites'));
     await tester.pumpAndSettle();

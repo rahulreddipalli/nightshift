@@ -178,18 +178,16 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     if (embeddedStreaming) {
       final profile = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
       Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
-        builder: (context) => Scaffold(
-          appBar: AppBar(),
-          body: SafeArea(child: EchoSettingsView(
-            gameName: game.name,
-            demo: demo,
-            demoEnabled: false,
-            onDemo: (_) {},
-            load: () => streamSettingsSnapshot(profile: profile),
-            change: (key, value) => changeStreamSetting(key, value, profile: profile),
-            action: (_) async => [],
-            reset: () => resetStreamProfile(profile),
-          )),
+        builder: (context) => EchoSettingsView(
+          useToolbar: true,
+          gameName: game.name,
+          demo: demo,
+          demoEnabled: false,
+          onDemo: (_) {},
+          load: () => streamSettingsSnapshot(profile: profile),
+          change: (key, value) => changeStreamSetting(key, value, profile: profile),
+          action: (_) async => [],
+          reset: () => resetStreamProfile(profile),
         ),
       ));
       return;
@@ -263,6 +261,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   }
   void navigate(EchoPage next) {
     if (busy && launching != null) return;
+    if (androidLayout && next == EchoPage.origin) FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       page = next;
       if (!androidLayout) search.clear();
@@ -677,6 +676,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
       final desktop = !androidLayout && constraints.maxWidth >= 900;
+      final originExpanded = androidLayout && page == EchoPage.origin;
       return PopScope(
         canPop: launching == null && !(androidLayout && page == EchoPage.origin),
         onPopInvokedWithResult: (didPop, _) {
@@ -689,7 +689,9 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
         },
         child: Scaffold(
         body: SafeArea(child: Stack(children: [
-          ExcludeFocus(excluding: launching != null, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ExcludeSemantics(excluding: originExpanded, child: ExcludeFocus(
+            excluding: launching != null || originExpanded,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (desktop) Sidebar(selected: page, demo: demo, status: status, onNavigate: navigate),
             Expanded(child: Column(children: [
               buildTop(desktop),
@@ -701,13 +703,15 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
                     TextButton(onPressed: () => play(demoRetry!), child: const Text('Retry')),
                   IconButton(tooltip: 'Dismiss', onPressed: () => setState(() { error = null; demoRetry = null; }), icon: const Icon(Icons.close, size: 18)),
                 ])),
-              Expanded(child: !loaded ? const Center(child: CircularProgressIndicator()) : switch (page) {
+              Expanded(child: !loaded ? const Center(child: CircularProgressIndicator()) : switch (originExpanded ? EchoPage.library : page) {
                 EchoPage.library || EchoPage.favorites => libraryBody(desktop),
                 EchoPage.origin => originBody(),
                 EchoPage.settings => settingsBody(),
               }),
             ])),
-          ])),
+          ]))),
+          if (androidLayout && loaded && launching == null)
+            Positioned.fill(child: originOverlay(originExpanded)),
           if (launching != null) Positioned.fill(child: Actions(
             actions: <Type, Action<Intent>>{
               DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { closeLaunch(); return null; }),
@@ -715,9 +719,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
           )),
         ])),
-        bottomNavigationBar: desktop || launching != null ? null : androidLayout
-            ? (loaded && page == EchoPage.library ? originStatusCard() : null)
-            : NavigationBar(
+        bottomNavigationBar: desktop || launching != null || androidLayout ? null : NavigationBar(
           selectedIndex: page.index, onDestinationSelected: (index) => navigate(EchoPage.values[index]),
           destinations: const [
             NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Library'),
@@ -733,14 +735,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   Widget buildTop(bool desktop) => Padding(
     padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
     child: Row(children: [
-      if (androidLayout && page == EchoPage.origin) ...[
-        IconButton(
-          tooltip: 'Back to library',
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => navigate(EchoPage.library),
-        ),
-        const Text('Origins', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
-      ] else if (!desktop) const EchoBrand() else Text(switch (page) {
+      if (!desktop) const EchoBrand() else Text(switch (page) {
         EchoPage.library => 'Library', EchoPage.favorites => 'Favourites',
         EchoPage.origin => 'Origin', EchoPage.settings => 'Settings',
       }, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
@@ -750,30 +745,90 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites))
         SizedBox(width: 236, child: searchField()),
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites)) const SizedBox(width: 12),
-      if (!androidLayout || (!demo && page == EchoPage.library))
+      if (!androidLayout || !demo)
         IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
-      if (androidLayout && page == EchoPage.library)
+      if (androidLayout)
         IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
           icon: const Icon(Icons.settings_outlined)),
     ]),
   );
   void openAndroidSettings() {
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (context) => Scaffold(
-        appBar: AppBar(leading: const BackButton()),
-        body: SafeArea(child: StatefulBuilder(builder: (context, update) => settingsBody(
-          onDemo: (value) {
-            setDemo(value);
-            if (page == EchoPage.origin) {
-              Navigator.of(context).pop();
-            } else {
-              update(() {});
-            }
-          },
-        ))),
-      ),
+      builder: (context) => StatefulBuilder(builder: (context, update) => settingsBody(
+        useToolbar: true,
+        onDemo: (value) {
+          setDemo(value);
+          if (page == EchoPage.origin) {
+            Navigator.of(context).pop();
+          } else {
+            update(() {});
+          }
+        },
+      )),
     ));
   }
+
+  static const originCardBottom = 10.0;
+  double get originCardHeight => 72.0 + 28.0 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2);
+
+  Widget originOverlay(bool expanded) => LayoutBuilder(builder: (context, constraints) {
+    final animationDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero : const Duration(milliseconds: 320);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: expanded ? 1 : 0),
+      duration: animationDuration,
+      curve: Curves.easeInOutCubic,
+      builder: (context, progress, _) {
+        final bottom = originCardBottom * (1 - progress);
+        final inset = 20 * (1 - progress);
+        final height = originCardHeight + (constraints.maxHeight - originCardHeight) * progress;
+        return Stack(children: [
+          if (expanded || progress > 0) Positioned.fill(child: IgnorePointer(
+            ignoring: !expanded,
+            child: GestureDetector(
+              excludeFromSemantics: true,
+              onTap: () => navigate(EchoPage.library),
+              child: ColoredBox(color: Colors.black.withValues(alpha: .42 * progress)),
+            ),
+          )),
+          Positioned(
+            left: inset, right: inset, bottom: bottom, height: height,
+            child: Material(
+              color: Color.lerp(surface, ink, progress),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14 * (1 - progress)),
+                side: BorderSide(color: edge.withValues(alpha: 1 - progress)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(fit: StackFit.expand, children: [
+                if (progress < .5) IgnorePointer(
+                  ignoring: expanded,
+                  child: Opacity(opacity: 1 - 2 * progress,
+                    child: Align(alignment: Alignment.topCenter,
+                      child: SizedBox(height: originCardHeight, child: originStatusCard()))),
+                ),
+                if (progress >= .5) IgnorePointer(
+                  ignoring: !expanded,
+                  child: Opacity(opacity: 2 * progress - 1, child: Column(children: [
+                    AppBar(
+                      primary: false,
+                      title: const Text('Origins'),
+                      leading: IconButton(
+                        tooltip: 'Back to library',
+                        icon: const BackButtonIcon(),
+                        onPressed: () => navigate(EchoPage.library),
+                      ),
+                    ),
+                    Expanded(child: originBody()),
+                  ])),
+                ),
+              ]),
+            ),
+          ),
+        ]);
+      },
+    );
+  });
 
   Widget originStatusCard() {
     String? hostName;
@@ -788,19 +843,12 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     final name = demo
         ? 'Demo Origin'
         : library?.hostName ?? hostName ?? (hasOrigin ? 'Origin' : 'No Origin selected');
-    return SafeArea(top: false, minimum: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-      child: Material(
-        color: surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: edge)),
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? green : secondaryText),
-          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(hasOrigin ? status : 'Find or pair a PC'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => navigate(EchoPage.origin),
-        ),
-      ),
+    return ListTile(
+      leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? green : secondaryText),
+      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(hasOrigin ? status : 'Find or pair a PC', maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => navigate(EchoPage.origin),
     );
   }
 
@@ -812,7 +860,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
 
   Widget libraryBody(bool desktop) {
     final filtered = filteredGames();
-    final showHero = page == EchoPage.library && !showingFavourites && search.text.trim().isEmpty && games.isNotEmpty;
+    final showHero = (androidLayout || page == EchoPage.library) && !showingFavourites && search.text.trim().isEmpty && games.isNotEmpty;
     final featured = games.firstWhere((g) => recent.isNotEmpty && g.id == recent.first, orElse: () => games.isEmpty ? const Game('', '', null, null) : games.first);
     return CustomScrollView(
       key: androidLayout ? const PageStorageKey('android-library') : null,
@@ -880,6 +928,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             mainAxisSpacing: 16, childAspectRatio: desktop ? 1.26 : .99,
           )),
       ),
+      if (androidLayout) SliverToBoxAdapter(child: SizedBox(height: originCardHeight + originCardBottom)),
     ]);
   }
 
@@ -958,36 +1007,49 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     ],
   ]);
 
-  Widget settingsBody({ValueChanged<bool>? onDemo}) => embeddedStreaming ? EchoSettingsView(
-    demo: demo, demoEnabled: supportsLiveHost && !busy, onDemo: onDemo ?? setDemo,
-    load: streamSettingsSnapshot, change: changeStreamSetting, action: invokeStreamSetting,
-  ) : PanelPage(children: [
-    const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
-    const SizedBox(height: 22),
-    const Text('GENERAL', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
-    const SizedBox(height: 10),
-    Panel(child: Column(children: [
-      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Demo mode'),
-          subtitle: Text(supportsLiveHost ? 'Use the sample game library' : 'Browser preview only'), value: demo,
-          onChanged: supportsLiveHost && !busy ? (onDemo ?? setDemo) : null),
-    ])),
-    const SizedBox(height: 24),
-    const Text('STREAMING', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
-    const SizedBox(height: 10),
-    Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
-          title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Video, performance, audio and input settings' : 'Available when connected'),
-          trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
-      const Divider(),
-      Padding(padding: const EdgeInsets.symmetric(vertical: 9),
-        child: Text(embeddedStreaming
-            ? 'Preferences apply to streams launched from Echo.'
-            : 'Echo uses your paired streaming client. Configure streaming quality and input there.',
-            style: const TextStyle(color: secondaryText, height: 1.5))),
-    ])),
-    const SizedBox(height: 24),
-    const Text('Nightshift Echo  ·  0.6.0', style: TextStyle(color: secondaryText)),
-  ]);
+  Widget settingsBody({ValueChanged<bool>? onDemo, bool useToolbar = false}) {
+    if (embeddedStreaming) {
+      return EchoSettingsView(
+        useToolbar: useToolbar,
+        demo: demo,
+        demoEnabled: supportsLiveHost && !busy,
+        onDemo: onDemo ?? setDemo,
+        load: streamSettingsSnapshot,
+        change: changeStreamSetting,
+        action: invokeStreamSetting,
+      );
+    }
+    final content = PanelPage(children: [
+      if (!useToolbar) const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
+      const SizedBox(height: 22),
+      const Text('GENERAL', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 10),
+      Panel(child: Column(children: [
+        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Demo mode'),
+            subtitle: Text(supportsLiveHost ? 'Use the sample game library' : 'Browser preview only'), value: demo,
+            onChanged: supportsLiveHost && !busy ? (onDemo ?? setDemo) : null),
+      ])),
+      const SizedBox(height: 24),
+      const Text('STREAMING', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 10),
+      Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
+            title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Video, performance, audio and input settings' : 'Available when connected'),
+            trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
+        const Divider(),
+        Padding(padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Text(embeddedStreaming
+              ? 'Preferences apply to streams launched from Echo.'
+              : 'Echo uses your paired streaming client. Configure streaming quality and input there.',
+              style: const TextStyle(color: secondaryText, height: 1.5))),
+      ])),
+      const SizedBox(height: 24),
+      const Text('Nightshift Echo  ·  0.6.0', style: TextStyle(color: secondaryText)),
+    ]);
+    return useToolbar
+        ? Scaffold(appBar: AppBar(title: const Text('Settings')), body: SafeArea(child: content))
+        : content;
+  }
 
   void closeLaunch() {
     if (cancelled) return;

@@ -41,6 +41,51 @@ void main() {
     expect(find.text('Video bitrate'),findsOneWidget);
   });
 
+  for (final gameName in <String?>[null, 'Afterlight']) {
+    testWidgets('Toolbar follows the settings hierarchy for ${gameName ?? 'global settings'}', (tester) async {
+      final pages = <Map<String, dynamic>>[
+        {
+          'id': 'video', 'title': 'Video & display',
+          'basic': [{'key': 'hdr', 'title': 'HDR', 'kind': 'toggle'}],
+          'advanced': [{'key': 'fps', 'title': 'Unlock frame rate', 'kind': 'toggle'}],
+        },
+      ];
+      await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) => Scaffold(
+        body: TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => EchoSettingsView(
+              useToolbar: true, gameName: gameName, demo: false, demoEnabled: false,
+              onDemo: (_) {}, load: () async => pages,
+              change: (key, value) async => pages, action: (_) async => pages,
+            ),
+          )),
+          child: const Text('Open preferences'),
+        ),
+      ))));
+      await tester.tap(find.text('Open preferences'));
+      await tester.pumpAndSettle();
+      final toolbar = find.byType(AppBar);
+      final hubTitle = gameName == null ? 'Settings' : 'Game Settings';
+      expect(find.descendant(of: toolbar, matching: find.text(hubTitle)), findsOneWidget);
+      await tester.tap(find.text('Video & display'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: toolbar, matching: find.text('Video & display')), findsOneWidget);
+      expect(find.byType(IconButton), findsOneWidget);
+      await tester.tap(find.text('Advanced settings'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: toolbar, matching: find.text('Advanced settings')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('HDR'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to settings'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: toolbar, matching: find.text(hubTitle)), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open preferences'), findsOneWidget);
+    });
+  }
+
   testWidgets('Resolution presets and custom selection are inline', (tester) async {
     final writes = <List<Object>>[];
     final resolution = <String,dynamic>{
