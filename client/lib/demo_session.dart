@@ -102,7 +102,6 @@ class InlineGamePlayer extends StatelessWidget {
     super.key,
     required this.aspectRatio,
     required this.fullscreen,
-    required this.artwork,
     required this.video,
     required this.details,
     this.description,
@@ -112,7 +111,6 @@ class InlineGamePlayer extends StatelessWidget {
   static const transitionDuration = Duration(milliseconds: 320);
   final double aspectRatio;
   final bool fullscreen;
-  final Widget artwork;
   final Widget? video;
   final Widget details;
   final Widget? description;
@@ -153,18 +151,18 @@ class InlineGamePlayer extends StatelessWidget {
                   behavior: HitTestBehavior.opaque,
                   child: ColoredBox(
                     color: Colors.black,
-                    child: Stack(fit: StackFit.expand, children: [
-                      if (video != null)
-                        Center(
-                            child: AspectRatio(
-                                aspectRatio: aspectRatio, child: video)),
-                      IgnorePointer(
-                          child: AnimatedOpacity(
-                        duration: duration,
-                        opacity: video == null ? 1 : 0,
-                        child: artwork,
-                      )),
-                    ]),
+                    child: AnimatedSwitcher(
+                      duration: duration,
+                      reverseDuration: Duration.zero,
+                      child: video == null
+                          ? const SizedBox.expand(
+                              key: ValueKey('blank-game-preview'))
+                          : Center(
+                              key: const ValueKey('live-game-preview'),
+                              child: AspectRatio(
+                                  aspectRatio: aspectRatio, child: video),
+                            ),
+                    ),
                   ),
                 ),
               ),

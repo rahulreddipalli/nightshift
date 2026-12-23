@@ -4,6 +4,18 @@ import 'package:flutter/services.dart';
 import 'models.dart';
 import 'demo.dart';
 
+class GameCover extends StatelessWidget {
+  const GameCover({super.key, required this.game});
+
+  final Game game;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(8),
+    child: GameArtwork(game: game),
+  );
+}
+
 class GameArtwork extends StatelessWidget {
   final Game game;
   final BoxFit fit;

@@ -91,6 +91,12 @@ class _EchoScreenState extends State<EchoScreen>
   String? launchError, launchErrorGameId;
   final previewArtworkKey = GlobalKey();
   final desktopViewportKey = GlobalKey();
+  final androidViewportKey = GlobalKey();
+  final headerCoverKey = GlobalKey();
+  final libraryCoverKeys = <String, GlobalKey>{};
+  late final gamePageAnimation = AnimationController(vsync: this, value: 1);
+  Rect? gamePageSource;
+  Rect? gamePageDestination;
   bool settingsOpen = false;
   FocusNode? returnFocus;
   Future<StreamFormat>? detailQuality;
@@ -154,6 +160,7 @@ class _EchoScreenState extends State<EchoScreen>
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     search.dispose();
     cinematic.dispose();
+    gamePageAnimation.dispose();
     demoMotion.dispose();
     libraryScroll.dispose();
     for (final node in gameFocus.values) {
@@ -764,9 +771,9 @@ class _EchoScreenState extends State<EchoScreen>
     });
   }
 
-  Rect? desktopArtworkBounds(GlobalKey? key) {
+  Rect? artworkBounds(GlobalKey? key, GlobalKey viewportKey, {bool fullyVisible = false}) {
     final art = key?.currentContext?.findRenderObject();
-    final root = desktopViewportKey.currentContext?.findRenderObject();
+    final root = viewportKey.currentContext?.findRenderObject();
     if (art is! RenderBox || root is! RenderBox || !art.attached || !root.attached ||
         !art.hasSize || !root.hasSize) return null;
     final bounds = art.localToGlobal(Offset.zero, ancestor: root) & art.size;
@@ -775,34 +782,65 @@ class _EchoScreenState extends State<EchoScreen>
         ? viewport.localToGlobal(Offset.zero, ancestor: root) & viewport.size
         : Offset.zero & root.size;
     final clipped = bounds.intersect(visible).intersect(Offset.zero & root.size);
-    return clipped.isEmpty ? null : clipped;
+    if (clipped.isEmpty) return null;
+    if (fullyVisible && (clipped.width < bounds.width - 1 || clipped.height < bounds.height - 1)) return null;
+    return fullyVisible ? bounds : clipped;
   }
 
-  void playFromLibrary(Game game) {
-    if (busy) return;
-    if (androidLayout) unawaited(detail(game));
-    unawaited(play(game));
-  }
+  Rect? libraryCoverBounds(String id) =>
+      artworkBounds(libraryCoverKeys[id], androidViewportKey, fullyVisible: true);
 
   void clearDetails() {
     final id = detailGameId;
-    if (id != null) returnFocus = gameCardFocus(id);
+    if (id == null || gamePageAnimation.status == AnimationStatus.reverse) return;
+    final duration = androidExpandDuration(context);
+    void finish() {
+      if (!mounted || detailGameId != id) return;
+      returnFocus = libraryCoverBounds(id) == null ? null : gameCardFocus(id);
+      setState(() {
+        detailGameId = null;
+        detailQuality = null;
+        gamePageSource = null;
+        gamePageDestination = null;
+      });
+      restoreGameFocus();
+    }
+
+    if (duration == Duration.zero || gamePageAnimation.value == 0) {
+      finish();
+      return;
+    }
+    final source = libraryCoverBounds(id);
+    final destination = artworkBounds(headerCoverKey, androidViewportKey, fullyVisible: true);
     setState(() {
-      detailGameId = null;
-      detailQuality = null;
+      gamePageSource = source;
+      gamePageDestination = destination;
     });
-    restoreGameFocus();
+    gamePageAnimation.animateBack(0, duration: duration * gamePageAnimation.value).then((_) => finish());
   }
 
   Future<void> detail(Game game) async {
     if (androidLayout) {
-      if (busy) return;
+      if (busy || detailGameId == game.id) return;
       FocusManager.instance.primaryFocus?.unfocus();
       returnFocus = gameCardFocus(game.id);
+      final duration = androidExpandDuration(context);
+      gamePageAnimation.value = duration == Duration.zero ? 1 : 0;
       setState(() {
         detailGameId = game.id;
         detailQuality = null;
+        gamePageSource = duration == Duration.zero ? null : libraryCoverBounds(game.id);
+        gamePageDestination = null;
       });
+      if (duration != Duration.zero) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || detailGameId != game.id) return;
+          setState(() {
+            gamePageDestination = artworkBounds(headerCoverKey, androidViewportKey, fullyVisible: true);
+          });
+          gamePageAnimation.animateTo(1, duration: duration);
+        });
+      }
       return;
     }
     await showModalBottomSheet<void>(
@@ -823,24 +861,14 @@ class _EchoScreenState extends State<EchoScreen>
     bool closeOnAction = false,
   }) {
     final title = demoTitle(game);
-    final buttons = Wrap(spacing: 10, runSpacing: 8, children: [
-      FilledButton.icon(
-        onPressed: busy ? null : () {
-          if (closeOnAction) onClose();
-          unawaited(play(game));
-        },
-        icon: const Icon(Icons.play_arrow_rounded),
-        label: Text(demo ? 'Try launch' : 'Play now'),
-      ),
-      OutlinedButton.icon(
-        onPressed: () {
-          toggleFavorite(game);
-          if (closeOnAction) onClose();
-        },
-        icon: Icon(favourites.contains(game.id) ? Icons.favorite : Icons.favorite_border),
-        label: Text(favourites.contains(game.id) ? 'Remove' : 'Favourite'),
-      ),
-    ]);
+    final launch = FilledButton.icon(
+      onPressed: busy ? null : () {
+        if (closeOnAction) onClose();
+        unawaited(play(game));
+      },
+      icon: const Icon(Icons.play_arrow_rounded),
+      label: Text(demo ? 'Try launch' : 'Play now'),
+    );
     return Align(
       alignment: Alignment.topCenter,
       heightFactor: 1,
@@ -856,7 +884,7 @@ class _EchoScreenState extends State<EchoScreen>
             ClipRRect(borderRadius: BorderRadius.circular(14),
               child: AspectRatio(aspectRatio: 2.1, child: GameArtwork(game: game))),
             const SizedBox(height: 12),
-            Text(game.name, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -1)),
+            gameTitleRow(game),
             Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
             if (title != null) ...[
               const SizedBox(height: 12),
@@ -873,7 +901,7 @@ class _EchoScreenState extends State<EchoScreen>
               },
             ),
             const SizedBox(height: 12),
-            buttons,
+            launch,
           ]),
         ),
       ),
@@ -992,7 +1020,7 @@ class _EchoScreenState extends State<EchoScreen>
           actions: <Type, Action<Intent>>{
             DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { back(); return null; }),
           },
-          child: Stack(children: [
+          child: Stack(key: androidViewportKey, children: [
           Positioned.fromRect(
             key: const ValueKey('library-pane'),
             rect: window.primary,
@@ -1015,8 +1043,12 @@ class _EchoScreenState extends State<EchoScreen>
                     }), icon: const Icon(Icons.close)),
                   ]),
                 ),
-                if (demoSession != null && selected == null)
-                  demoResumeBar(demoSession!),
+                if (demoSession != null)
+                  Visibility(
+                    visible: selected == null,
+                    maintainState: true, maintainAnimation: true, maintainSize: true,
+                    child: demoResumeBar(demoSession!),
+                  ),
                 Expanded(child: loaded
                     ? libraryBody(false, compactLandscape: window.compactLandscape, wide: window.roomy)
                     : const Center(child: CircularProgressIndicator())),
@@ -1045,13 +1077,41 @@ class _EchoScreenState extends State<EchoScreen>
               child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
             ),
           ),
-          if (selected != null) ...[
-            const Positioned.fill(child: ColoredBox(color: ink)),
-            Positioned.fromRect(
-              rect: window.primary,
-              child: androidGamePage(selected, quality!),
-            ),
-          ],
+          if (selected != null)
+            Positioned.fill(child: AnimatedBuilder(
+              animation: gamePageAnimation,
+              child: Stack(children: [
+                const Positioned.fill(child: ColoredBox(color: ink)),
+                Positioned.fromRect(
+                  rect: window.primary,
+                  child: androidGamePage(selected, quality!),
+                ),
+              ]),
+              builder: (context, child) {
+                final progress = androidExpandCurve.transform(gamePageAnimation.value);
+                final source = gamePageSource;
+                final destination = gamePageDestination;
+                final coverTravels = source != null && destination != null && progress < 1;
+                return Stack(fit: StackFit.expand, children: [
+                  ClipRect(
+                    clipper: coverTravels
+                        ? _GamePageReveal(Rect.lerp(source, window.viewport, progress)!)
+                        : null,
+                    child: Opacity(opacity: progress, child: child),
+                  ),
+                  if (coverTravels) Positioned.fromRect(
+                    rect: _travellingCoverBounds(source, destination, progress),
+                    child: IgnorePointer(child: Opacity(
+                      opacity: 1 - const Interval(.8, 1).transform(progress),
+                      child: GameCover(
+                        key: const ValueKey('travelling-game-cover'),
+                        game: selected,
+                      ),
+                    )),
+                  ),
+                ]);
+              },
+            )),
         ])),
       );
     })));
@@ -1316,20 +1376,32 @@ class _EchoScreenState extends State<EchoScreen>
       ))),
       if (filtered.isNotEmpty) SliverPadding(
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 28),
-        sliver: SliverGrid(delegate: SliverChildBuilderDelegate((context, i) {
-          final game = filtered[i];
-          return GameCard(key: ValueKey(game.id), game: game, favourite: favourites.contains(game.id),
-              focusNode: androidLayout ? gameCardFocus(game.id) : null,
-              onDetails: () => detail(game), onFavorite: () => toggleFavorite(game),
-              onPlay: busy ? null : () => playFromLibrary(game));
-        }, childCount: filtered.length, findChildIndexCallback: (key) {
-          final index = filtered.indexWhere((game) => ValueKey(game.id) == key);
-          return index < 0 ? null : index;
+        sliver: SliverLayoutBuilder(builder: (context, constraints) {
+          const gap = 14.0;
+          final width = constraints.crossAxisExtent;
+          final targetWidth = compactLandscape ? 140 : wide ? 180 : 192;
+          final columns = ((width + gap) / (targetWidth + gap)).ceil().clamp(1, 20);
+          final coverWidth = (width - gap * (columns - 1)) / columns;
+          final footerHeight = GameCard.footerHeight(context);
+          return SliverGrid(
+            delegate: SliverChildBuilderDelegate((context, i) {
+              final game = filtered[i];
+              return GameCard(
+                key: ValueKey(game.id), game: game,
+                coverKey: androidLayout ? libraryCoverKeys.putIfAbsent(game.id, GlobalKey.new) : null,
+                focusNode: androidLayout ? gameCardFocus(game.id) : null,
+                onDetails: () => detail(game),
+              );
+            }, childCount: filtered.length, findChildIndexCallback: (key) {
+              final index = filtered.indexWhere((game) => ValueKey(game.id) == key);
+              return index < 0 ? null : index;
+            }),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns, crossAxisSpacing: gap, mainAxisSpacing: 16,
+              mainAxisExtent: coverWidth * 1.5 + footerHeight,
+            ),
+          );
         }),
-          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: desktop ? 275 : wide ? 224 : compactLandscape ? 195 : 250, crossAxisSpacing: 14,
-            mainAxisSpacing: 16, childAspectRatio: desktop || wide || compactLandscape ? 1.26 : .99,
-          )),
       ),
       if (androidLayout) SliverToBoxAdapter(child: SizedBox(height: originCardHeight + originCardBottom)),
     ]);
@@ -1482,7 +1554,6 @@ class _EchoScreenState extends State<EchoScreen>
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: live && demoFullscreen,
-              artwork: GameArtwork(game: game, fit: BoxFit.contain),
               video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
               onExpand: live && !demoDisconnected ? openInlineFullscreen : null,
               details: androidGameDetails(
@@ -1501,8 +1572,7 @@ class _EchoScreenState extends State<EchoScreen>
     key: PageStorageKey('game-details-${game.id}'),
     padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(game.name, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -1)),
-      Text(quality, style: const TextStyle(color: secondaryText, fontSize: 13)),
+      gameTitleRow(game, quality: quality),
       const SizedBox(height: 8),
       androidGameActions(game),
       if (demo || embeddedStreaming)
@@ -1515,6 +1585,41 @@ class _EchoScreenState extends State<EchoScreen>
         ),
     ]),
   );
+
+  Widget gameTitleRow(Game game, {String? quality}) {
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(width: 40, height: 60, child: AnimatedBuilder(
+        animation: gamePageAnimation,
+        child: GameCover(key: androidLayout ? headerCoverKey : null, game: game),
+        builder: (context, cover) => Opacity(
+          opacity: androidLayout && gamePageSource != null && gamePageDestination != null
+              ? const Interval(.8, 1).transform(androidExpandCurve.transform(gamePageAnimation.value))
+              : 1,
+          child: cover,
+        ),
+      )),
+      const SizedBox(width: 10),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(game.name, style: const TextStyle(
+          fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -1,
+        )),
+        if (quality != null)
+          Text(quality, style: const TextStyle(color: secondaryText, fontSize: 13)),
+      ])),
+      StatefulBuilder(builder: (context, update) {
+        final favourite = favourites.contains(game.id);
+        return IconButton(
+          tooltip: favourite ? 'Remove favourite' : 'Add favourite',
+          onPressed: () {
+            toggleFavorite(game);
+            update(() {});
+          },
+          icon: Icon(favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            color: favourite ? accent : null),
+        );
+      }),
+    ]);
+  }
 
   Widget? androidGameDescription(Game game) {
     final title = demoTitle(game);
@@ -1653,7 +1758,7 @@ class _EchoScreenState extends State<EchoScreen>
   void openDemoFullscreen(GlobalKey? sourceKey) {
     if (demoSession == null) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    final source = desktopArtworkBounds(sourceKey);
+    final source = artworkBounds(sourceKey, desktopViewportKey);
     final resuming = sourceKey == previewArtworkKey;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -1853,37 +1958,56 @@ class Sidebar extends StatelessWidget {
   );
 }
 
+Rect _travellingCoverBounds(Rect source, Rect destination, double progress) {
+  final liftedCover = Rect.fromCenter(
+    center: source.center, width: source.width * 1.06, height: source.height * 1.06,
+  );
+  const liftEnd = .2;
+  return progress <= liftEnd
+      ? Rect.lerp(source, liftedCover, progress / liftEnd)!
+      : Rect.lerp(liftedCover, destination, (progress - liftEnd) / (1 - liftEnd))!;
+}
+
+class _GamePageReveal extends CustomClipper<Rect> {
+  const _GamePageReveal(this.bounds);
+
+  final Rect bounds;
+
+  @override
+  Rect getClip(Size size) => bounds;
+
+  @override
+  bool shouldReclip(_GamePageReveal oldClipper) => bounds != oldClipper.bounds;
+}
+
 class GameCard extends StatelessWidget {
+  const GameCard({super.key, required this.game, required this.onDetails,
+    this.focusNode, this.coverKey});
+
   final Game game;
+  final VoidCallback onDetails;
   final FocusNode? focusNode;
-  final GlobalKey? artworkKey;
-  final bool favourite;
-  final VoidCallback onDetails, onFavorite;
-  final VoidCallback? onPlay;
-  const GameCard({super.key, required this.game, required this.favourite, required this.onDetails, required this.onFavorite, required this.onPlay, this.focusNode, this.artworkKey});
+  final GlobalKey? coverKey;
+
+  static const _titleStyle = TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.w700);
+  static double footerHeight(BuildContext context) =>
+      (MediaQuery.textScalerOf(context).scale(14) * 2.4).ceilToDouble() + 12;
+
   @override
   Widget build(BuildContext context) => Material(
-    color: surface, borderRadius: BorderRadius.circular(13), clipBehavior: Clip.antiAlias,
-    child: InkWell(onTap: onDetails, focusNode: focusNode, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(child: Stack(fit: StackFit.expand, children: [
-        GameArtwork(key: artworkKey, game: game),
-        const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0x000d1018), Color(0x770d1018)], begin: Alignment.topCenter, end: Alignment.bottomCenter))),
-        Positioned(top: 6, right: 6, child: IconButton.filledTonal(
-          tooltip: favourite ? 'Remove favourite' : 'Add favourite', onPressed: onFavorite,
-          style: IconButton.styleFrom(backgroundColor: const Color(0xc8171c28), foregroundColor: favourite ? accent : Colors.white),
-          icon: Icon(favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 19),
+    color: surface,
+    borderRadius: BorderRadius.circular(13),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(onTap: onDetails, focusNode: focusNode, child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: GameCover(key: coverKey, game: game)),
+        SizedBox(height: footerHeight(context), child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+          child: Text(game.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: _titleStyle),
         )),
-      ])),
-      Padding(padding: const EdgeInsets.fromLTRB(11, 7, 7, 7), child: Row(children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-          const SizedBox(height: 3),
-          Text(demoTitle(game)?.genre ?? 'On Origin', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: secondaryText, fontSize: 11)),
-        ])),
-        IconButton(tooltip: 'Play ${game.name}', onPressed: onPlay,
-            icon: const Icon(Icons.play_arrow_rounded, color: accent, size: 25)),
-      ])),
-    ])),
+      ],
+    )),
   );
 }
 

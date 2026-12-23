@@ -30,6 +30,13 @@ void main() {
     expect(find.text('Glass Sea'), findsOneWidget);
     expect(find.text('Afterlight'), findsNothing);
   });
+  Future<void> finishGamePageMotion(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
+    await tester.pump();
+  }
+
   testWidgets('Launch stays inline until ready and Back preserves the session', (tester) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
@@ -71,6 +78,8 @@ void main() {
     await tester.tap(find.text('Launch'));
     await tester.pump();
     expect(find.text('Connecting…'), findsOneWidget);
+    expect(find.descendant(of: player, matching: find.byKey(const ValueKey('blank-game-preview'))), findsOneWidget);
+    expect(find.descendant(of: player, matching: find.byType(GameArtwork)), findsNothing);
     expect(tester.getSize(button), buttonSize);
     expect(tester.getTopLeft(button).dy, greaterThanOrEqualTo(inline.bottom));
     expect(tester.getRect(player), inline);
@@ -115,7 +124,7 @@ void main() {
 
     Future<void> simulateInOrigin(String action) async {
       await tester.binding.handlePopRoute();
-      await tester.pump();
+      await finishGamePageMotion(tester);
       await tester.tap(find.text('Demo Origin'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 320));
@@ -126,7 +135,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 320));
       await tester.tap(find.text('Resume'));
-      await tester.pump();
+      await finishGamePageMotion(tester);
     }
 
     await simulateInOrigin('Simulate disconnect');
@@ -139,12 +148,12 @@ void main() {
 
     final progress = motion.value;
     await tester.binding.handlePopRoute();
-    await tester.pump(const Duration(milliseconds: 180));
+    await finishGamePageMotion(tester);
     expect(page, findsNothing);
     expect(scene, findsNothing);
     expect(motion.value, isNot(progress));
     await tester.tap(find.byType(GameCard).at(1));
-    await tester.pump();
+    await finishGamePageMotion(tester);
     await tester.tap(find.text('Launch'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -153,9 +162,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.binding.handlePopRoute();
-    await tester.pump();
+    await finishGamePageMotion(tester);
     await tester.tap(find.text('Resume'));
-    await tester.pump();
+    await finishGamePageMotion(tester);
     expect(tester.getRect(player), inline);
     expect(tester.widget<DemoScene>(scene).motion, same(motion));
 
@@ -203,7 +212,6 @@ void main() {
         child: InlineGamePlayer(
           aspectRatio: format.aspectRatio,
           fullscreen: fullscreen,
-          artwork: const SizedBox.expand(),
           video: const SizedBox.expand(key: ValueKey('video')),
           details: const SizedBox(height: 140,
             child: Align(alignment: Alignment.topLeft, child: Text('Game details'))),
@@ -456,6 +464,62 @@ void main() {
     }
   });
 
+  testWidgets('Portrait cover travels to the header and favourites are managed on the game page', (tester) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    final tile = find.widgetWithText(GameCard, 'Afterlight');
+    final tileCover = find.descendant(of: tile, matching: find.byType(GameCover));
+    final source = tester.getRect(tileCover);
+    final label = find.descendant(of: tile, matching: find.text('Afterlight'));
+    expect(source.width / source.height, closeTo(2 / 3, .001));
+    expect(tester.getTopLeft(label).dy, greaterThan(source.bottom));
+    expect(find.descendant(of: tile, matching: find.byType(IconButton)), findsNothing);
+
+    await tester.tap(tileCover);
+    await tester.pump();
+    await tester.pump();
+    final travellingCover = find.byKey(const ValueKey('travelling-game-cover'));
+    expect(tester.getRect(travellingCover), source);
+    await tester.pumpAndSettle();
+    final page = find.byType(InlineGamePlayer);
+    final headerCover = find.descendant(of: page, matching: find.byType(GameCover));
+    final destination = tester.getRect(headerCover);
+    expect(destination.width / destination.height, closeTo(2 / 3, .001));
+    expect(tester.getTopLeft(find.descendant(of: page, matching: find.text('Afterlight'))).dx,
+      greaterThan(destination.right));
+    expect(tester.getTopLeft(find.byTooltip('Add favourite')).dx, greaterThan(destination.right));
+    expect(find.text('Launch'), findsOneWidget);
+    expect(find.byType(DemoScene), findsNothing);
+    await tester.tap(find.byTooltip('Add favourite'));
+    await tester.pump();
+    expect(find.byTooltip('Remove favourite'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 8));
+    expect((tester.getCenter(travellingCover) - destination.center).distance, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 122));
+    expect(tester.getRect(travellingCover).width, greaterThan(destination.width));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tileCover), source);
+    await tester.tap(find.widgetWithText(FilterChip, 'Favourites'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GameCard), findsOneWidget);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Remove favourite'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(travellingCover, findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('Save your favourites'), findsOneWidget);
+  });
+
   testWidgets('A wake timeout can be retried or cancelled inside the same game', (tester) async {
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
@@ -510,7 +574,7 @@ void main() {
     await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
     await tester.binding.handlePopRoute();
-    await tester.pump();
+    await finishGamePageMotion(tester);
     expect(tester.widgetList<GameCard>(cards).map((card) => card.game.id).toList(), original);
     await tester.tap(find.byTooltip('Sort games'));
     await tester.pump();
