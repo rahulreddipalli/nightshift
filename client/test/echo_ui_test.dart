@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:nightshift/main.dart';
 import 'package:nightshift/artwork.dart';
+import 'package:nightshift/demo_session.dart';
 import 'package:nightshift/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,13 +22,13 @@ void main() {
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
     expect(find.text('DEMO'), findsOneWidget);
-    expect(find.text('Afterlight'), findsWidgets);
+    expect(find.text('Afterlight'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'Glass');
     await tester.pump();
     expect(find.text('Glass Sea'), findsOneWidget);
     expect(find.text('Afterlight'), findsNothing);
   });
-  testWidgets('Demo launch displays the selected game quality and can reconnect', (tester) async {
+  testWidgets('Demo launch can reconnect, minimize, resume and end with Back', (tester) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -35,7 +36,7 @@ void main() {
 
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Details'));
+    await tester.tap(find.byType(GameCard).first);
     await tester.pumpAndSettle();
     expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
     await tester.tap(find.text('Adjust per game settings'));
@@ -52,19 +53,46 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
-    await tester.pumpAndSettle();
+    final player = find.byKey(const ValueKey('demo-fullscreen'));
+    expect(player, findsNothing);
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(player, findsOneWidget);
+    expect(find.text('Wake Origin'), findsNothing);
 
-    expect(find.text('Demo session'), findsOneWidget);
-    expect(find.text('2160p'), findsOneWidget);
+    await tester.tap(find.byTooltip('Demo session controls'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Simulate disconnect'));
     await tester.pumpAndSettle();
     expect(find.text('Connection interrupted'), findsOneWidget);
+    await tester.tap(find.byTooltip('Demo session controls'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Reconnect'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Connection interrupted'), findsNothing);
+
+    final motion = tester.widget<DemoScene>(find.byType(DemoScene)).motion;
+    await tester.tap(find.byTooltip('Minimize'));
+    await tester.pump();
+    final preview = find.text('Live demo preview');
+    expect(preview, findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'zzzz');
+    await tester.pump();
+    expect(preview, findsOneWidget);
+    expect(tester.widget<DemoScene>(find.byType(DemoScene)).motion, same(motion));
+    final progress = motion.value;
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(motion.value, isNot(progress));
+    await tester.tap(preview);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(player, findsOneWidget);
+    expect(tester.widget<DemoScene>(find.descendant(of: player, matching: find.byType(DemoScene))).motion, same(motion));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Return to library'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('game-details-bubble')), findsOneWidget);
-    expect(find.text('3840 × 2160 · 60 Hz · 50 Mbps'), findsOneWidget);
+    expect(player, findsNothing);
+    expect(preview, findsNothing);
   });
 
   testWidgets('Android opens Settings and Origins from the library and filters favourites', (tester) async {
@@ -107,7 +135,7 @@ void main() {
     expect(find.text('Save your favourites'), findsOneWidget);
     await tester.tap(find.text('Browse library'));
     await tester.pumpAndSettle();
-    expect(find.text('Afterlight'), findsWidgets);
+    expect(find.text('Afterlight'), findsOneWidget);
     final scroll = tester.widget<CustomScrollView>(library).controller!.position;
     scroll.jumpTo(scroll.maxScrollExtent);
     await tester.pumpAndSettle();
@@ -124,7 +152,7 @@ void main() {
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
 
-    expect(find.byType(HeroBanner), findsNothing);
+    expect(find.text('FEATURED IN YOUR LIBRARY'), findsNothing);
     expect(find.byTooltip('Favourites'), findsOneWidget);
     expect(find.byType(EchoBrand), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
@@ -215,9 +243,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
-    final heroArt = find.descendant(of: find.byType(HeroBanner), matching: find.byType(GameArtwork));
-    final source = tester.getRect(heroArt);
-    await tester.tap(find.text('Details'));
+    final artwork = find.descendant(of: find.byType(GameCard).first, matching: find.byType(GameArtwork));
+    final source = tester.getRect(artwork);
+    await tester.tap(find.byType(GameCard).first);
     await tester.pump();
 
     final bubble = find.byKey(const ValueKey('game-details-bubble'));
@@ -297,12 +325,10 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Return to library'));
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(tester.widgetList<GameCard>(cards).map((card) => card.game.id).toList(), original);
-    await tester.tap(find.byTooltip('Close game details'));
-    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Sort games'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Recently played'));
@@ -355,7 +381,7 @@ void main() {
     expect(find.text('Adjust per game settings'), findsNothing);
   });
 
-  testWidgets('Reduced motion opens details and Settings at their final bounds immediately', (tester) async {
+  testWidgets('Reduced motion opens details, Settings and the demo player immediately', (tester) async {
     tester.view.physicalSize = const Size(820, 380);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -374,6 +400,25 @@ void main() {
     await tester.pump();
     expect(tester.getRect(find.byKey(const ValueKey('game-details-bubble'))),
         const Rect.fromLTRB(16, 12, 804, 364));
+    final launch = find.text('Launch');
+    await tester.ensureVisible(launch);
+    await tester.tap(launch);
+    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    expect(find.byKey(const ValueKey('demo-fullscreen')), findsOneWidget);
+    await tester.tap(find.byTooltip('Minimize'));
+    await tester.pumpAndSettle();
+    expect(find.text('Live demo preview'), findsOneWidget);
+    await tester.tap(find.text('Live demo preview'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('demo-fullscreen')), findsOneWidget);
+    await tester.tap(find.byTooltip('Demo session controls'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('End stream'));
+    await tester.pumpAndSettle();
+    expect(find.text('Live demo preview'), findsNothing);
   });
 
   testWidgets('Large text fits a narrow split-screen window', (tester) async {

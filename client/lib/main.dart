@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'android_layout.dart';
 import 'demo_settings.dart';
+import 'demo_session.dart';
 import 'core.dart';
 import 'demo.dart';
 import 'artwork.dart';
@@ -72,7 +73,7 @@ class EchoScreen extends StatefulWidget {
   State<EchoScreen> createState() => _EchoScreenState();
 }
 class _EchoScreenState extends State<EchoScreen>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   final storage = Storage();
   final search = TextEditingController();
   HostSettings settings = const HostSettings();
@@ -90,7 +91,9 @@ class _EchoScreenState extends State<EchoScreen>
   String? launchError, launchErrorGameId;
   final viewportKey = GlobalKey();
   final artworkKeys = <String, GlobalKey>{};
-  final featuredArtworkKey = GlobalKey();
+  final launchArtworkKey = GlobalKey();
+  final previewArtworkKey = GlobalKey();
+  final desktopViewportKey = GlobalKey();
   GlobalKey? detailArtworkKey;
   Rect? detailSource;
   late final detailAnimation = AnimationController(vsync: this);
@@ -103,10 +106,14 @@ class _EchoScreenState extends State<EchoScreen>
   final Map<String, FocusNode> gameFocus = {};
   bool busy = false, loaded = false, demo = true, cancelled = false;
   int generation = 0, launchStep = 0;
-  bool simulatedReady = false;
+  Game? demoSession;
+  bool demoFullscreen = false;
+  Rect? cinematicSource;
+  bool cinematicFromPreview = false;
+  late final cinematic = AnimationController(vsync: this, value: 1);
+  late final demoMotion = AnimationController(vsync: this, duration: const Duration(seconds: 12));
   bool demoPaired = false, demoAutoSleep = true, demoWakeTimeout = false;
   bool demoDisconnected = false;
-  final nativeDemoQuality = <DemoSetting, String>{};
   final demoSettings = DemoSettings();
   final demoDefaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
   final demoProfiles = <String, Map<DemoSetting, String>>{};
@@ -149,6 +156,8 @@ class _EchoScreenState extends State<EchoScreen>
     WidgetsBinding.instance.removeObserver(this);
     search.dispose();
     detailAnimation.dispose();
+    cinematic.dispose();
+    demoMotion.dispose();
     libraryScroll.dispose();
     for (final node in gameFocus.values) {
       node.dispose();
@@ -318,6 +327,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
   void setDemo(bool value) {
     if (!supportsLiveHost && !value) return;
+    if (!value && demoSession != null) endDemoSession();
     if (embeddedStreaming && !value && selectedOrigin == null) {
       setState(() { demo = false; status = 'Not connected'; });
       navigate(EchoPage.origin);
@@ -438,6 +448,8 @@ class _EchoScreenState extends State<EchoScreen>
       if (!mounted) return;
       setState(() {
         generation++;
+        demoMotion.stop();
+        resetDemoSession();
         selectedOrigin = host.uuid; demo = false; library = cached;
         libraryRecent = List.of(recent);
         detailGameId = null; detailsDismissed = false; detailQuality = null;
@@ -549,6 +561,27 @@ class _EchoScreenState extends State<EchoScreen>
 
   Future<void> play(Game game) async {
     if (busy || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured)))) return;
+    final active = demoSession;
+    if (active != null) {
+      if (game.id == active.id) {
+        openDemoFullscreen(previewArtworkKey);
+        return;
+      }
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('End ${active.name}?'),
+          content: Text('The current session will end before ${game.name} launches.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('End and launch')),
+          ],
+        ),
+      );
+      if (!mounted || replace != true || demoSession != active || busy) return;
+      demoMotion.stop();
+      setState(resetDemoSession);
+    }
     if (androidLayout) {
       final focus = FocusManager.instance.primaryFocus;
       returnFocus = focus == null || focus is FocusScopeNode ? gameCardFocus(game.id) : focus;
@@ -561,14 +594,10 @@ class _EchoScreenState extends State<EchoScreen>
       busy = true; launching = game; launchStep = 0;
       status = embeddedStreaming && !mode ? 'Connecting stream' : 'Waking Origin';
       error = null; demoRetry = null; launchError = null; launchErrorGameId = null;
-      cancelled = false; simulatedReady = false; demoDisconnected = false;
+      cancelled = false;
     });
     try {
       if (mode) {
-        nativeDemoQuality.clear();
-        if (embeddedStreaming) {
-          nativeDemoQuality.addAll(await nativeQualityFor(game));
-        }
         for (int i = 0; i < 3; i++) {
           if (!mounted || cancelled) return;
           setState(() => launchStep = i);
@@ -583,7 +612,13 @@ class _EchoScreenState extends State<EchoScreen>
           }
         }
         if (!mounted || cancelled) return;
-        setState(() { simulatedReady = true; status = 'Online'; recordPlay(game); });
+        demoMotion.value = 0;
+        setState(() {
+          demoSession = game;
+          status = 'Online';
+          recordPlay(game);
+        });
+        openDemoFullscreen(launchArtworkKey);
         return;
       }
       // The embedded native launcher resolves the paired PC and wakes it if needed.
@@ -633,9 +668,9 @@ class _EchoScreenState extends State<EchoScreen>
         status = 'Launch failed';
       });
     } finally {
-      if (mounted && !simulatedReady) {
+      if (mounted) {
         setState(() { busy = false; launching = null; if (cancelled) status = demo ? 'Sleeping' : 'Connection cancelled'; });
-        restoreGameFocus();
+        if (!demoFullscreen) restoreGameFocus();
       }
     }
   }
@@ -716,7 +751,7 @@ class _EchoScreenState extends State<EchoScreen>
 
   Rect? artworkBounds(GlobalKey? key) {
     final art = key?.currentContext?.findRenderObject();
-    final root = viewportKey.currentContext?.findRenderObject();
+    final root = (androidLayout ? viewportKey : desktopViewportKey).currentContext?.findRenderObject();
     if (art is! RenderBox || root is! RenderBox || !art.attached || !root.attached ||
         !art.hasSize || !root.hasSize) return null;
     final bounds = art.localToGlobal(Offset.zero, ancestor: root) & art.size;
@@ -797,9 +832,9 @@ class _EchoScreenState extends State<EchoScreen>
     double bottomPadding = 0,
   }) {
     final title = demoTitle(game);
-    final pending = androidLayout && launching?.id == game.id && !simulatedReady;
+    final pending = androidLayout && launching?.id == game.id;
     final failed = androidLayout && launchErrorGameId == game.id ? launchError : null;
-    final art = ClipRRect(borderRadius: BorderRadius.circular(14),
+    final art = ClipRRect(key: androidLayout && detailGameId == game.id ? launchArtworkKey : null, borderRadius: BorderRadius.circular(14),
       child: AspectRatio(aspectRatio: landscape ? 1.55 : 2.1, child: GameArtwork(game: game)));
     final actions = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(game.name, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -1)),
@@ -832,6 +867,7 @@ class _EchoScreenState extends State<EchoScreen>
           autofocus: androidLayout && detailGameId == game.id,
           onPressed: busy ? null : () {
             if (closeOnAction) onClose();
+            if (androidLayout && detailGameId != game.id) unawaited(detail(game));
             unawaited(play(game));
           },
           icon: pending
@@ -880,17 +916,19 @@ class _EchoScreenState extends State<EchoScreen>
     return LayoutBuilder(builder: (context, constraints) {
       final desktop = constraints.maxWidth >= 900;
       return PopScope(
-        canPop: launching == null,
+        canPop: launching == null && !demoFullscreen,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
-          if (launching != null) {
+          if (demoFullscreen) {
+            endDemoSession();
+          } else if (launching != null) {
             closeLaunch();
           }
         },
         child: Scaffold(
-        body: SafeArea(child: Stack(children: [
+        body: SafeArea(child: Stack(key: desktopViewportKey, children: [
           ExcludeFocus(
-            excluding: launching != null,
+            excluding: launching != null || demoFullscreen,
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (desktop) Sidebar(selected: page, demo: demo, status: status, onNavigate: navigate),
             Expanded(child: Column(children: [
@@ -916,8 +954,9 @@ class _EchoScreenState extends State<EchoScreen>
             },
             child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
           )),
+          if (demoFullscreen) Positioned.fill(child: demoPlayer()),
         ])),
-        bottomNavigationBar: desktop || launching != null ? null : NavigationBar(
+        bottomNavigationBar: desktop || launching != null || demoFullscreen ? null : NavigationBar(
           selectedIndex: page.index, onDestinationSelected: (index) => navigate(EchoPage.values[index]),
           destinations: const [
             NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Library'),
@@ -955,12 +994,12 @@ class _EchoScreenState extends State<EchoScreen>
           (window.secondary != null && !detailsDismissed ? visible.firstOrNull : null);
       final sideBySide = window.secondary != null;
       final modalDetails = detailGameId != null && selected?.id == detailGameId;
-      final covered = launching != null || originExpanded || modalDetails;
+      final covered = launching != null || originExpanded || modalDetails || demoFullscreen;
       final region = window.trailing;
       final detailPane = window.primary;
       final detailBubble = androidBubbleBounds(detailPane, maxWidth: double.infinity);
       final source = detailSource?.intersect(detailPane);
-      final showLaunchOverlay = launching != null && (!modalDetails || simulatedReady);
+      final showLaunchOverlay = launching != null && !modalDetails;
       final landscapeDetails = detailBubble.width >= 520 &&
           detailBubble.width > detailBubble.height;
 
@@ -974,7 +1013,9 @@ class _EchoScreenState extends State<EchoScreen>
         quality = detailQuality ??= gameQualitySummary(selected);
       }
       void back() {
-        if (launching != null) {
+        if (demoFullscreen) {
+          endDemoSession();
+        } else if (launching != null) {
           if (demo) closeLaunch();
         } else if (originExpanded) {
           navigate(EchoPage.library);
@@ -984,7 +1025,7 @@ class _EchoScreenState extends State<EchoScreen>
       }
 
       return PopScope(
-        canPop: launching == null && !originExpanded && selected == null,
+        canPop: !demoFullscreen && launching == null && !originExpanded && selected == null,
         onPopInvokedWithResult: (didPop, _) { if (!didPop) back(); },
         child: Actions(
           actions: <Type, Action<Intent>>{
@@ -1013,6 +1054,8 @@ class _EchoScreenState extends State<EchoScreen>
                     }), icon: const Icon(Icons.close)),
                   ]),
                 ),
+                if (demoSession != null && (!demoFullscreen || cinematicFromPreview))
+                  demoPreview(height: window.compactLandscape ? 96 : 146),
                 Expanded(child: loaded
                     ? libraryBody(false, compactLandscape: window.compactLandscape, wide: window.roomy)
                     : const Center(child: CircularProgressIndicator())),
@@ -1023,8 +1066,8 @@ class _EchoScreenState extends State<EchoScreen>
             Positioned.fromRect(
               key: const ValueKey('details-pane'),
               rect: region,
-              child: ExcludeSemantics(excluding: originExpanded || launching != null,
-                child: ExcludeFocus(excluding: originExpanded || launching != null, child: Column(children: [
+              child: ExcludeSemantics(excluding: originExpanded || launching != null || demoFullscreen,
+                child: ExcludeFocus(excluding: originExpanded || launching != null || demoFullscreen, child: Column(children: [
                   const SizedBox(height: 64),
                   if (selected == null)
                     const Expanded(child: Center(child: Text('Select a game')))
@@ -1052,8 +1095,8 @@ class _EchoScreenState extends State<EchoScreen>
               source: source != null && !source.isEmpty ? source : null,
               destination: detailBubble,
               artwork: GameArtwork(game: selected!),
-              child: ExcludeSemantics(excluding: showLaunchOverlay, child: ExcludeFocus(
-                excluding: showLaunchOverlay,
+              child: ExcludeSemantics(excluding: showLaunchOverlay || demoFullscreen, child: ExcludeFocus(
+                excluding: showLaunchOverlay || demoFullscreen,
                 child: FocusScope(child: Material(
                   color: surface,
                   child: gameDetails(selected, onClose: dismissDetails, quality: quality, landscape: landscapeDetails),
@@ -1067,7 +1110,7 @@ class _EchoScreenState extends State<EchoScreen>
             child: IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
               icon: const Icon(Icons.settings_outlined)),
           ),
-          if (loaded && launching == null && !modalDetails)
+          if (loaded && launching == null && !modalDetails && !demoFullscreen)
             Positioned.fromRect(
               key: const ValueKey('origin-pane'),
               rect: region,
@@ -1083,6 +1126,7 @@ class _EchoScreenState extends State<EchoScreen>
               child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
             ),
           ),
+          if (demoFullscreen) Positioned.fill(child: demoPlayer()),
         ])),
       );
     })));
@@ -1285,10 +1329,6 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget libraryBody(bool desktop, {bool compactLandscape = false, bool wide = false}) {
     final filtered = filteredGames();
-    final largeText = androidLayout && MediaQuery.textScalerOf(context).scale(14) > 21;
-    final showHero = !largeText && !compactLandscape && !wide && (androidLayout || page == EchoPage.library) && !showingFavourites && search.text.trim().isEmpty && games.isNotEmpty;
-    final order = browserRecent;
-    final featured = games.firstWhere((g) => order.isNotEmpty && g.id == order.first, orElse: () => games.isEmpty ? const Game('', '', null, null) : games.first);
     return CustomScrollView(
       controller: androidLayout ? libraryScroll : null,
       key: androidLayout ? const PageStorageKey('android-library') : null,
@@ -1296,6 +1336,8 @@ class _EchoScreenState extends State<EchoScreen>
       if (!androidLayout && !desktop) SliverToBoxAdapter(child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 19), child: searchField(),
       )),
+      if (!androidLayout && demoSession != null && (!demoFullscreen || cinematicFromPreview))
+        SliverToBoxAdapter(child: demoPreview(height: 146)),
       if (androidLayout && !compactLandscape) SliverToBoxAdapter(child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
         child: Wrap(
@@ -1307,21 +1349,6 @@ class _EchoScreenState extends State<EchoScreen>
             if (demo) const _Tag('DEMO', icon: Icons.science_outlined),
           ],
         ),
-      )),
-      if (androidLayout || showHero) SliverToBoxAdapter(child: AnimatedSize(
-        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
-        alignment: Alignment.topCenter,
-        curve: androidExpandCurve,
-        child: showHero ? Padding(
-          padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 26),
-          child: HeroBanner(
-            game: featured, demo: demo, useLaunchLabel: androidLayout,
-            artworkKey: androidLayout ? featuredArtworkKey : null,
-            onPlay: busy ? null : () => playFromLibrary(featured, featuredArtworkKey),
-            onDetails: () => detail(featured, artwork: featuredArtworkKey),
-            recentlyPlayed: order.contains(featured.id),
-          ),
-        ) : const SizedBox.shrink(),
       )),
       SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
         child: Row(children: [
@@ -1504,61 +1531,159 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   void closeLaunch() {
-    if (cancelled) return;
-    if (simulatedReady) {
-      setState(() {
-        simulatedReady = false;
-        launching = null;
-        busy = false;
-        status = demoAutoSleep ? 'Sleeping' : 'Online';
-        page = EchoPage.library;
-      });
-      restoreGameFocus();
+    if (!cancelled) setState(() { cancelled = true; status = 'Cancelling'; });
+  }
+
+  void openDemoFullscreen(GlobalKey sourceKey) {
+    if (demoSession == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final source = artworkBounds(sourceKey);
+    final resuming = sourceKey == previewArtworkKey;
+    final duration = androidExpandDuration(context);
+    if (duration == Duration.zero || source == null) {
+      cinematic.value = 1;
     } else {
-      setState(() { cancelled = true; status = 'Cancelling'; });
+      cinematic.value = 0;
+      unawaited(cinematic.animateTo(1, duration: duration).then((_) {
+        if (mounted && cinematicFromPreview) setState(() => cinematicFromPreview = false);
+      }));
+    }
+    if (duration != Duration.zero && !demoDisconnected && !demoMotion.isAnimating) {
+      demoMotion.repeat();
+    }
+    setState(() {
+      cinematicSource = source;
+      cinematicFromPreview = resuming && duration != Duration.zero && source != null;
+      demoFullscreen = true;
+    });
+  }
+
+  void resetDemoSession() {
+    demoSession = null;
+    cinematicSource = null;
+    cinematicFromPreview = false;
+    demoFullscreen = false;
+    demoDisconnected = false;
+  }
+
+  void endDemoSession() {
+    demoMotion.stop();
+    setState(() {
+      resetDemoSession();
+      status = demoAutoSleep ? 'Sleeping' : 'Online';
+      page = EchoPage.library;
+    });
+    if (detailGameId != null) clearDetails();
+  }
+
+  void minimizeDemoSession() {
+    setState(() {
+      cinematicSource = null;
+      cinematicFromPreview = false;
+      demoFullscreen = false;
+      page = EchoPage.library;
+    });
+    if (detailGameId != null) clearDetails();
+  }
+
+  void toggleDemoConnection() {
+    setState(() => demoDisconnected = !demoDisconnected);
+    if (demoDisconnected) {
+      demoMotion.stop();
+    } else if (!MediaQuery.disableAnimationsOf(context)) {
+      demoMotion.repeat();
     }
   }
 
-  Widget launchOverlay(Game game) => Material(color: ink, child: Stack(fit: StackFit.expand, children: [
-    GameArtwork(game: game),
-    const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
-      begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xd90d1018), Color(0xf50d1018)]))),
-    Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24),
-      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460),
-        child: Panel(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const EchoBrand(), const SizedBox(height: 26),
-          Text(game.name, style: const TextStyle(fontSize: 31, letterSpacing: -1.1, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 6),
-          Text(simulatedReady ? (demoDisconnected ? 'Connection interrupted' : 'Demo session') : demo ? 'Simulating your connection' : 'Preparing your game',
-              style: const TextStyle(color: secondaryText)),
-          const SizedBox(height: 24),
-          LinearProgressIndicator(value: simulatedReady ? 1 : (launchStep+1)/4, minHeight: 5,
-            borderRadius: BorderRadius.circular(4), backgroundColor: edge),
-          const SizedBox(height: 24),
-          for (int i = 0; i < 3; i++) Padding(padding: const EdgeInsets.only(bottom: 16), child: Row(children: [
-            Icon(simulatedReady || i < launchStep ? Icons.check_circle : i == launchStep ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                color: simulatedReady || i < launchStep ? green : i == launchStep ? accent : secondaryText, size: 22),
-            const SizedBox(width: 12),
-            Expanded(child: Text(const ['Wake Origin', 'Check game availability', 'Connect streaming client'][i],
-              style: TextStyle(color: i <= launchStep ? Colors.white : secondaryText))),
-          ])),
-          if (simulatedReady) ...[
-            for (final setting in DemoSetting.values)
-              _InfoRow(setting.label, nativeDemoQuality[setting] ?? demoProfiles[game.id]?[setting] ?? demoDefaults[setting]!),
-            OutlinedButton(
-              onPressed: () => setState(() => demoDisconnected = !demoDisconnected),
-              child: Text(demoDisconnected ? 'Reconnect' : 'Simulate disconnect'),
-            ),
-          ],
-          const SizedBox(height: 12),
-          SizedBox(width: double.infinity, child: OutlinedButton(
-            autofocus: true,
-            onPressed: cancelled ? null : closeLaunch,
-            child: Text(simulatedReady ? 'Return to library' : cancelled ? 'Cancelling…' : 'Cancel'),
-          )),
+  Widget demoPreview({required double height}) {
+    final game = demoSession!;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: SizedBox(
+        height: height,
+        child: Material(
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: previewArtworkKey,
+            onTap: () => openDemoFullscreen(previewArtworkKey),
+            child: Stack(fit: StackFit.expand, children: [
+              DemoScene(game: game, motion: demoMotion),
+              const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                begin: Alignment.bottomCenter, end: Alignment.topCenter,
+                colors: [Color(0xd9000000), Color(0x10000000)],
+              ))),
+              Positioned(left: 14, right: 14, bottom: 10, child: Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(game.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const Text('Live demo preview', style: TextStyle(color: secondaryText)),
+                ])),
+                const Tooltip(message: 'Resume fullscreen', child: Icon(Icons.fullscreen)),
+              ])),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget demoPlayer() {
+    final game = demoSession!;
+    final player = Material(
+      color: Colors.black,
+      child: Stack(fit: StackFit.expand, children: [
+        DemoScene(game: game, motion: demoMotion),
+        if (demoDisconnected)
+          const ColoredBox(color: Colors.black87, child: Center(child: Text('Connection interrupted'))),
+        Positioned(top: 12, left: 16, right: 16, child: Row(children: [
+          Expanded(child: Text('${game.name} · Demo session',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.bold, shadows: [Shadow(blurRadius: 8, color: Colors.black)]))),
+          if (!demoDisconnected) IconButton.filledTonal(
+            autofocus: true, tooltip: 'Minimize',
+            onPressed: minimizeDemoSession, icon: const Icon(Icons.fullscreen_exit)),
+          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            tooltip: 'Demo session controls',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (choice) {
+              if (choice == 'end') {
+                endDemoSession();
+              } else {
+                toggleDemoConnection();
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'connection', child: Text(demoDisconnected ? 'Reconnect' : 'Simulate disconnect')),
+              const PopupMenuItem(value: 'end', child: Text('End stream')),
+            ],
+          ),
         ])),
-      ))),
-  ]));
+      ]),
+    );
+    return DemoPlayerTransition(
+      animation: cinematic, source: cinematicSource,
+      resuming: cinematicFromPreview, player: player,
+      artwork: cinematicFromPreview ? DemoScene(game: game, motion: demoMotion) : GameArtwork(game: game),
+    );
+  }
+
+  Widget launchOverlay(Game game) => Material(
+    color: ink,
+    child: Center(child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(game.name, style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        Text(launchStep == 0 ? 'Waking PC…' : 'Connecting…'),
+        const SizedBox(height: 16),
+        const CircularProgressIndicator(),
+        const SizedBox(height: 12),
+        TextButton(autofocus: true, onPressed: cancelled ? null : closeLaunch,
+          child: Text(cancelled ? 'Cancelling…' : 'Cancel')),
+      ]),
+    )),
+  );
 }
 
 class EchoBrand extends StatelessWidget {
@@ -1612,44 +1737,6 @@ class Sidebar extends StatelessWidget {
           ]))),
     ]),
   );
-}
-
-class HeroBanner extends StatelessWidget {
-  final Game game;
-  final bool demo, recentlyPlayed, useLaunchLabel;
-  final VoidCallback? onPlay;
-  final VoidCallback onDetails;
-  final GlobalKey? artworkKey;
-  const HeroBanner({super.key, required this.game, required this.demo, required this.onPlay, required this.onDetails, required this.recentlyPlayed, this.useLaunchLabel = false, this.artworkKey});
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
-    final wide = c.maxWidth > 580;
-    return SizedBox(height: wide ? 310 : 272, child: ClipRRect(borderRadius: BorderRadius.circular(17),
-      child: Stack(fit: StackFit.expand, children: [
-        GameArtwork(key: artworkKey, game: game),
-        DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
-          begin: wide ? Alignment.centerLeft : Alignment.bottomCenter,
-          end: wide ? Alignment.centerRight : Alignment.topCenter,
-          colors: const [Color(0xf20d1018), Color(0xbb0d1018), Color(0x100d1018)],
-          stops: wide ? const [0,.40,1] : const [0,.40,1],
-        ))),
-        Padding(padding: EdgeInsets.all(wide ? 28 : 20),
-          child: Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(recentlyPlayed ? 'CONTINUE PLAYING' : 'FEATURED IN YOUR LIBRARY',
-                style: const TextStyle(color: accent, letterSpacing: 1.7, fontWeight: FontWeight.w700, fontSize: 11)),
-            const SizedBox(height: 10),
-            Text(game.name, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: wide ? 45 : 33, fontWeight: FontWeight.w900, height: 1.03, letterSpacing: -1.8)),
-            if (demoTitle(game) != null) ...[const SizedBox(height: 8), Text(demoTitle(game)!.genre, style: const TextStyle(color: secondaryText))],
-            const SizedBox(height: 20),
-            Row(children: [
-              FilledButton.icon(onPressed: onPlay, icon: const Icon(Icons.play_arrow_rounded, size: 23), label: Text(useLaunchLabel ? 'Launch' : demo ? 'Try launch' : 'Play now')),
-              const SizedBox(width: 10),
-              OutlinedButton(onPressed: onDetails, style: OutlinedButton.styleFrom(backgroundColor: const Color(0x77151b25), foregroundColor: Colors.white), child: const Text('Details')),
-            ]),
-          ])),
-      ])));
-  });
 }
 
 class GameCard extends StatelessWidget {
