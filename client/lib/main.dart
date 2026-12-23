@@ -971,7 +971,7 @@ class _EchoScreenState extends State<EchoScreen>
             },
             child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
           )),
-          if (demoFullscreen) Positioned.fill(child: demoPlayer()),
+          if (demoFullscreen) Positioned.fill(child: demoTransition()),
         ])),
         bottomNavigationBar: desktop || launching != null || demoFullscreen ? null : NavigationBar(
           selectedIndex: page.index, onDestinationSelected: (index) => navigate(EchoPage.values[index]),
@@ -1048,7 +1048,7 @@ class _EchoScreenState extends State<EchoScreen>
           actions: <Type, Action<Intent>>{
             DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { back(); return null; }),
           },
-          child: Stack(key: viewportKey, children: [
+          child: demoTransition(scene: Stack(key: viewportKey, children: [
           Positioned.fromRect(
             key: const ValueKey('library-pane'),
             rect: window.primary,
@@ -1143,8 +1143,7 @@ class _EchoScreenState extends State<EchoScreen>
               child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
             ),
           ),
-          if (demoFullscreen) Positioned.fill(child: demoPlayer()),
-        ])),
+        ]))),
       );
     })));
   }
@@ -1646,9 +1645,19 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
+  Widget demoTransition({Widget scene = const SizedBox.expand()}) => DemoPlayerTransition(
+    animation: cinematic,
+    source: cinematicSource,
+    previewScene: cinematicFromPreview && demoFullscreen
+        ? DemoScene(game: demoSession!, motion: demoMotion)
+        : null,
+    player: demoFullscreen ? demoPlayer() : null,
+    scene: scene,
+  );
+
   Widget demoPlayer() {
     final game = demoSession!;
-    final player = Material(
+    return Material(
       color: Colors.black,
       child: Stack(fit: StackFit.expand, children: [
         DemoScene(game: game, motion: demoMotion),
@@ -1679,11 +1688,6 @@ class _EchoScreenState extends State<EchoScreen>
           ),
         ])),
       ]),
-    );
-    return DemoPlayerTransition(
-      animation: cinematic, source: cinematicSource,
-      previewScene: cinematicFromPreview ? DemoScene(game: game, motion: demoMotion) : null,
-      player: player,
     );
   }
 

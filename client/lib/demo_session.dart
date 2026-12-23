@@ -90,78 +90,112 @@ class DemoPlayerTransition extends StatelessWidget {
     required this.source,
     required this.previewScene,
     required this.player,
+    this.scene = const SizedBox.expand(),
   });
 
   final Animation<double> animation;
   final Rect? source;
   final Widget? previewScene;
-  final Widget player;
+  final Widget? player;
+  final Widget scene;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: animation,
-        child:
-            KeyedSubtree(key: const ValueKey('demo-fullscreen'), child: player),
-        builder: (context, player) {
-          final start = source;
+        child: scene,
+        builder: (context, scene) =>
+            LayoutBuilder(builder: (context, constraints) {
+          final viewport = Offset.zero & constraints.biggest;
           final progress = animation.value;
-          if (start == null || progress == 1) return player!;
-          return LayoutBuilder(builder: (context, constraints) {
-            final viewport = Offset.zero & constraints.biggest;
-            final visibleStart = start.intersect(viewport);
-            if (visibleStart.isEmpty) return player!;
-            final preview = previewScene;
-            if (preview != null) {
-              final amount = androidExpandCurve.transform(progress);
-              return Stack(children: [
-                const Positioned.fill(child: ModalBarrier(dismissible: false)),
-                Positioned.fromRect(
-                  rect: Rect.lerp(visibleStart, viewport, amount)!,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14 * (1 - amount)),
-                    child: preview,
-                  ),
-                ),
-              ]);
-            }
-
-            final zoomTime =
-                const Interval(_fadeEnd, _zoomEnd).transform(progress);
-            final zoom = (math.exp(3.25 * zoomTime) - 1) / (math.exp(3.25) - 1);
-            final pivot = visibleStart.center;
+          final artwork = source?.intersect(viewport) ?? Rect.zero;
+          final transitioning =
+              player != null && !artwork.isEmpty && progress < 1;
+          final preview = previewScene;
+          final previewProgress = androidExpandCurve.transform(progress);
+          final zooming =
+              transitioning && preview == null && progress < _zoomEnd;
+          final revealing = transitioning && preview == null && !zooming;
+          final pivot = artwork.center;
+          var zoom = 0.0;
+          var scale = 1.0;
+          if (zooming) {
+            final time = const Interval(_fadeEnd, _zoomEnd).transform(progress);
+            zoom = (math.exp(3.25 * time) - 1) / (math.exp(3.25) - 1);
             final cover = math.max(
               math.max(pivot.dx, viewport.right - pivot.dx) /
-                  (visibleStart.width / 2),
+                  (artwork.width / 2),
               math.max(pivot.dy, viewport.bottom - pivot.dy) /
-                  (visibleStart.height / 2),
+                  (artwork.height / 2),
             );
-            final scale = 1 + (cover - 1) * zoom;
-            final fade = const Interval(0, _fadeEnd, curve: Curves.easeInOut)
-                .transform(progress);
-            final reveal = const Interval(_zoomEnd, 1, curve: Curves.easeOut)
-                .transform(progress);
+            scale += (cover - 1) * zoom;
+          }
 
-            return Stack(children: [
-              const Positioned.fill(child: ModalBarrier(dismissible: false)),
-              if (progress >= _zoomEnd)
-                Positioned.fill(
-                    child: IgnorePointer(child: ExcludeFocus(child: player!))),
-              Positioned.fromRect(
-                rect: Rect.fromCenter(
-                  center: pivot,
-                  width: visibleStart.width * scale,
-                  height: visibleStart.height * scale,
-                ),
-                child: ClipRRect(
-                  key: const ValueKey('demo-launch-artwork'),
-                  borderRadius: BorderRadius.circular(14 * (1 - zoom)),
-                  child: ColoredBox(
-                      color:
-                          Colors.black.withValues(alpha: fade * (1 - reveal))),
+          return ClipRect(
+              child: Stack(fit: StackFit.expand, children: [
+            IgnorePointer(
+              ignoring: player != null,
+              child: ExcludeFocus(
+                excluding: player != null,
+                child: ExcludeSemantics(
+                  excluding: player != null,
+                  child: Transform.scale(
+                    scale: scale,
+                    alignment: Alignment.topLeft,
+                    origin: pivot,
+                    child: Stack(fit: StackFit.expand, children: [
+                      scene!,
+                      if (zooming)
+                        Positioned.fromRect(
+                          rect: artwork,
+                          child: ClipRRect(
+                            key: const ValueKey('demo-launch-artwork'),
+                            borderRadius:
+                                BorderRadius.circular(14 * (1 - zoom) / scale),
+                            child: ColoredBox(
+                                color: Colors.black.withValues(
+                              alpha: const Interval(0, _fadeEnd,
+                                      curve: Curves.easeInOut)
+                                  .transform(progress),
+                            )),
+                          ),
+                        ),
+                    ]),
+                  ),
                 ),
               ),
-            ]);
-          });
-        },
+            ),
+            if (player != null && (!transitioning || revealing))
+              Positioned.fill(
+                  child: IgnorePointer(
+                ignoring: revealing,
+                child: ExcludeFocus(
+                  excluding: revealing,
+                  child: KeyedSubtree(
+                      key: const ValueKey('demo-fullscreen'), child: player!),
+                ),
+              )),
+            if (revealing)
+              Positioned.fill(
+                  child: ColoredBox(
+                key: const ValueKey('demo-launch-cover'),
+                color: Colors.black.withValues(
+                  alpha: 1 -
+                      const Interval(_zoomEnd, 1, curve: Curves.easeOut)
+                          .transform(progress),
+                ),
+              )),
+            if (transitioning && preview != null)
+              Positioned.fromRect(
+                rect: Rect.lerp(artwork, viewport, previewProgress)!,
+                child: ClipRRect(
+                  borderRadius:
+                      BorderRadius.circular(14 * (1 - previewProgress)),
+                  child: preview,
+                ),
+              ),
+            if (transitioning)
+              const Positioned.fill(child: ModalBarrier(dismissible: false)),
+          ]));
+        }),
       );
 }

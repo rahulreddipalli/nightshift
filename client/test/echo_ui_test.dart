@@ -102,10 +102,12 @@ void main() {
     expect(preview, findsNothing);
   });
 
-  testWidgets('Launch fades in place, accelerates around the art and covers the viewport before revealing', (tester) async {
+  testWidgets('Launch zooms the entire UI around the artwork and covers the viewport before revealing', (tester) async {
     final plate = find.byKey(const ValueKey('demo-launch-artwork'));
     final player = find.byKey(const ValueKey('demo-fullscreen'));
     final color = find.descendant(of: plate, matching: find.byType(ColoredBox));
+    final cover = find.byKey(const ValueKey('demo-launch-cover'));
+    final label = find.text('Launch details');
 
     for (final (size, source) in [
       (const Size(430, 900), const Rect.fromLTWH(28, 142, 374, 192)),
@@ -121,6 +123,9 @@ void main() {
           source: source,
           previewScene: null,
           player: const SizedBox.expand(),
+          scene: const Stack(children: [
+            Positioned(left: 20, top: 32, child: Text('Launch details')),
+          ]),
         ),
       ));
 
@@ -130,6 +135,7 @@ void main() {
       await at(550);
       expect(tester.getRect(plate), source);
       expect(tester.widget<ColoredBox>(color).color, Colors.black);
+      final originalLabel = tester.getRect(label);
 
       await at(750);
       final early = tester.getRect(plate);
@@ -142,17 +148,22 @@ void main() {
       expect(late.center.dy, closeTo(source.center.dy, 0.001));
       expect(late.width / late.height, closeTo(source.width / source.height, 0.001));
 
+      final scale = late.width / source.width;
+      final zoomedLabel = tester.getRect(label);
+      final expectedLabelPosition = source.center + (originalLabel.topLeft - source.center) * scale;
+      expect(zoomedLabel.width, closeTo(originalLabel.width * scale, 0.001));
+      expect(zoomedLabel.left, closeTo(expectedLabelPosition.dx, 0.001));
+      expect(zoomedLabel.top, closeTo(expectedLabelPosition.dy, 0.001));
+
       await at(1499);
       expect(player, findsNothing);
+      expect(tester.getRect(label).bottom, lessThan(0));
       await at(1500);
-      expect(tester.getRect(plate).left, lessThanOrEqualTo(0.001));
-      expect(tester.getRect(plate).top, lessThanOrEqualTo(0.001));
-      expect(tester.getRect(plate).right, greaterThanOrEqualTo(size.width - 0.001));
-      expect(tester.getRect(plate).bottom, greaterThanOrEqualTo(size.height - 0.001));
-      expect(tester.widget<ColoredBox>(color).color, Colors.black);
+      expect(tester.getRect(cover), Offset.zero & size);
+      expect(tester.widget<ColoredBox>(cover).color, Colors.black);
       expect(player, findsOneWidget);
       await at(1600);
-      expect(tester.widget<ColoredBox>(color).color.a, lessThan(1));
+      expect(tester.widget<ColoredBox>(cover).color.a, lessThan(1));
       await at(1700);
       expect(plate, findsNothing);
       expect(tester.getRect(player), Offset.zero & size);
