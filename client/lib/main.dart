@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -90,6 +91,9 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   final demoDefaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
   final demoProfiles = <String, Map<DemoSetting, String>>{};
   bool embeddedStreaming = false;
+  bool favouritesOnly = false;
+  bool get androidLayout => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get showingFavourites => androidLayout ? favouritesOnly : page == EchoPage.favorites;
   String? selectedOrigin;
   OriginSnapshot origins = const OriginSnapshot();
   Timer? discoveryTimer;
@@ -259,7 +263,10 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   }
   void navigate(EchoPage next) {
     if (busy && launching != null) return;
-    setState(() { page = next; search.clear(); });
+    setState(() {
+      page = next;
+      if (!androidLayout) search.clear();
+    });
     if (embeddedStreaming) {
       if (next == EchoPage.origin && !demo) {
         unawaited(beginDiscovery());
@@ -511,24 +518,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       if (mode) {
         nativeDemoQuality.clear();
         if (embeddedStreaming) {
-          final pages = await streamSettingsSnapshot(profile: gameProfileId('demo', game.id));
-          const keys = {
-            'list_resolution': DemoSetting.resolution,
-            'list_fps': DemoSetting.refreshRate,
-            'seekbar_bitrate_kbps': DemoSetting.bitrate,
-          };
-          for (final page in pages) {
-            for (final row in (page['basic'] as List).cast<Map>()) {
-              final setting = keys[row['key']];
-              final value = row['value'];
-              if (setting == null || value == null) continue;
-              nativeDemoQuality[setting] = switch (setting) {
-                DemoSetting.bitrate when value is num => '${value / 1000} Mbps',
-                DemoSetting.refreshRate => '$value Hz',
-                _ => '$value',
-              };
-            }
-          }
+          nativeDemoQuality.addAll(await nativeQualityFor(game));
         }
         for (int i = 0; i < 3; i++) {
           if (!mounted || cancelled) return;
@@ -595,7 +585,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     final q = search.text.trim().toLowerCase();
     final list = games.where((game) =>
         game.name.toLowerCase().contains(q) &&
-        (page != EchoPage.favorites || favourites.contains(game.id))).toList();
+        (!showingFavourites || favourites.contains(game.id))).toList();
     list.sort((a, b) {
       if (sort == SortMode.recent) {
         final ai = recent.indexOf(a.id), bi = recent.indexOf(b.id);
@@ -607,8 +597,36 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     });
     return list;
   }
+  Future<Map<DemoSetting, String>> nativeQualityFor(Game game) async {
+    final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
+    final quality = await streamLaunchQuality(id);
+    String displayNumber(num value) =>
+        value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+    return {
+      DemoSetting.resolution: '${quality['width']} × ${quality['height']}',
+      DemoSetting.refreshRate: '${displayNumber(quality['fps']!)} Hz',
+      DemoSetting.bitrate: '${displayNumber(quality['bitrate']! / 1000)} Mbps',
+    };
+  }
+
+  Future<String> gameQualitySummary(Game game) async {
+    if (embeddedStreaming) {
+      final quality = await nativeQualityFor(game);
+      return DemoSetting.values.map((setting) => quality[setting]!).join(' · ');
+    }
+    String effective(DemoSetting setting) =>
+        demoProfiles[game.id]?[setting] ?? demoDefaults[setting]!;
+    final resolution = switch (effective(DemoSetting.resolution)) {
+      '1080p' => '1920 × 1080',
+      '2160p' => '3840 × 2160',
+      _ => '2560 × 1440',
+    };
+    return '$resolution · ${effective(DemoSetting.refreshRate)} · ${effective(DemoSetting.bitrate)}';
+  }
+
   Future<void> detail(Game game) async {
     final title = demoTitle(game);
+    final quality = androidLayout && (demo || embeddedStreaming) ? gameQualitySummary(game) : null;
     await showModalBottomSheet<void>(context: context, isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 620),
       backgroundColor: surface,
@@ -626,17 +644,27 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
           if (demo || embeddedStreaming) ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.tune),
-            title: const Text('Game Settings'),
+            title: Text(androidLayout ? 'Adjust per game settings' : 'Game Settings'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () {
               if (embeddedStreaming) Navigator.pop(ctx);
               editDemoGame(game);
             },
           ),
+          if (quality != null) FutureBuilder<String>(
+            future: quality,
+            builder: (context, snapshot) => Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                snapshot.data ?? (snapshot.hasError ? 'Stream settings unavailable' : 'Loading stream settings…'),
+                style: const TextStyle(color: secondaryText),
+              ),
+            ),
+          ),
           const SizedBox(height: 22),
           Row(children: [
             Expanded(child: FilledButton.icon(onPressed: busy ? null : () { Navigator.pop(ctx); unawaited(play(game)); },
-                icon: const Icon(Icons.play_arrow_rounded), label: Text(demo ? 'Try launch' : 'Play now'))),
+                icon: const Icon(Icons.play_arrow_rounded), label: Text(androidLayout ? 'Launch' : demo ? 'Try launch' : 'Play now'))),
             const SizedBox(width: 10),
             OutlinedButton.icon(onPressed: () { toggleFavorite(game); Navigator.pop(ctx); },
               icon: Icon(favourites.contains(game.id) ? Icons.favorite : Icons.favorite_border),
@@ -648,11 +676,16 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
-      final desktop = constraints.maxWidth >= 900;
+      final desktop = !androidLayout && constraints.maxWidth >= 900;
       return PopScope(
-        canPop: launching == null,
+        canPop: launching == null && !(androidLayout && page == EchoPage.origin),
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && launching != null) closeLaunch();
+          if (didPop) return;
+          if (launching != null) {
+            closeLaunch();
+          } else if (androidLayout && page == EchoPage.origin) {
+            navigate(EchoPage.library);
+          }
         },
         child: Scaffold(
         body: SafeArea(child: Stack(children: [
@@ -682,7 +715,9 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
             child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
           )),
         ])),
-        bottomNavigationBar: desktop || launching != null ? null : NavigationBar(
+        bottomNavigationBar: desktop || launching != null ? null : androidLayout
+            ? (loaded && page == EchoPage.library ? originStatusCard() : null)
+            : NavigationBar(
           selectedIndex: page.index, onDestinationSelected: (index) => navigate(EchoPage.values[index]),
           destinations: const [
             NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Library'),
@@ -698,7 +733,14 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
   Widget buildTop(bool desktop) => Padding(
     padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
     child: Row(children: [
-      if (!desktop) const EchoBrand() else Text(switch (page) {
+      if (androidLayout && page == EchoPage.origin) ...[
+        IconButton(
+          tooltip: 'Back to library',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => navigate(EchoPage.library),
+        ),
+        const Text('Origins', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+      ] else if (!desktop) const EchoBrand() else Text(switch (page) {
         EchoPage.library => 'Library', EchoPage.favorites => 'Favourites',
         EchoPage.origin => 'Origin', EchoPage.settings => 'Settings',
       }, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
@@ -708,9 +750,60 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites))
         SizedBox(width: 236, child: searchField()),
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites)) const SizedBox(width: 12),
-      IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
+      if (!androidLayout || (!demo && page == EchoPage.library))
+        IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
+      if (androidLayout && page == EchoPage.library)
+        IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
+          icon: const Icon(Icons.settings_outlined)),
     ]),
   );
+  void openAndroidSettings() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => Scaffold(
+        appBar: AppBar(leading: const BackButton()),
+        body: SafeArea(child: StatefulBuilder(builder: (context, update) => settingsBody(
+          onDemo: (value) {
+            setDemo(value);
+            if (page == EchoPage.origin) {
+              Navigator.of(context).pop();
+            } else {
+              update(() {});
+            }
+          },
+        ))),
+      ),
+    ));
+  }
+
+  Widget originStatusCard() {
+    String? hostName;
+    for (final host in origins.hosts) {
+      if (host.uuid == selectedOrigin) {
+        hostName = host.name;
+        break;
+      }
+    }
+    final hasOrigin = demo || selectedOrigin != null || settings.configured;
+    final connected = hasOrigin && status == 'Online';
+    final name = demo
+        ? 'Demo Origin'
+        : library?.hostName ?? hostName ?? (hasOrigin ? 'Origin' : 'No Origin selected');
+    return SafeArea(top: false, minimum: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+      child: Material(
+        color: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: edge)),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? green : secondaryText),
+          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(hasOrigin ? status : 'Find or pair a PC'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => navigate(EchoPage.origin),
+        ),
+      ),
+    );
+  }
+
   Widget searchField() => TextField(
     controller: search,
     decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 20), hintText: 'Search games', isDense: true),
@@ -719,19 +812,30 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
 
   Widget libraryBody(bool desktop) {
     final filtered = filteredGames();
-    final showHero = page == EchoPage.library && search.text.trim().isEmpty && games.isNotEmpty;
+    final showHero = page == EchoPage.library && !showingFavourites && search.text.trim().isEmpty && games.isNotEmpty;
     final featured = games.firstWhere((g) => recent.isNotEmpty && g.id == recent.first, orElse: () => games.isEmpty ? const Game('', '', null, null) : games.first);
-    return CustomScrollView(slivers: [
-      if (!desktop) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 19), child: searchField())),
+    return CustomScrollView(
+      key: androidLayout ? const PageStorageKey('android-library') : null,
+      slivers: [
+      if (!desktop) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 12), child: searchField())),
+      if (androidLayout) SliverToBoxAdapter(child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+        child: Align(alignment: Alignment.centerLeft, child: FilterChip(
+          label: const Text('Favourites'),
+          avatar: const Icon(Icons.favorite_border, size: 18),
+          selected: favouritesOnly,
+          onSelected: (value) => setState(() => favouritesOnly = value),
+        )),
+      )),
       if (showHero) SliverToBoxAdapter(child: Padding(
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 26),
-        child: HeroBanner(game: featured, demo: demo, onPlay: busy ? null : () => play(featured), onDetails: () => detail(featured),
+        child: HeroBanner(game: featured, demo: demo, useLaunchLabel: androidLayout, onPlay: busy ? null : () => play(featured), onDetails: () => detail(featured),
           recentlyPlayed: recent.contains(featured.id)),
       )),
       SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
         child: Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(page == EchoPage.favorites ? 'Favourites' : 'All games',
+            Text(showingFavourites ? (androidLayout ? 'Saved games' : 'Favourites') : 'All games',
                 style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
             const SizedBox(height: 3),
             Text('${filtered.length} ${filtered.length == 1 ? 'game' : 'games'}${!demo && status != 'Online' && library != null ? ' · Saved offline' : ''}',
@@ -751,13 +855,16 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
       if (filtered.isEmpty) SliverFillRemaining(hasScrollBody: false, child: Center(child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(page == EchoPage.favorites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: secondaryText),
+          Icon(showingFavourites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: secondaryText),
           const SizedBox(height: 14),
-          Text(page == EchoPage.favorites ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          Text(showingFavourites && search.text.isEmpty ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 9),
           if (!demo && library == null) FilledButton(onPressed: () => navigate(EchoPage.origin), child: const Text('Choose Origin'))
-          else if (page == EchoPage.favorites) TextButton(onPressed: () => navigate(EchoPage.library), child: const Text('Browse library'))
-          else if (search.text.isNotEmpty) TextButton(onPressed: search.clear, child: const Text('Clear search')),
+          else if (search.text.isNotEmpty) TextButton(onPressed: search.clear, child: const Text('Clear search'))
+          else if (showingFavourites) TextButton(
+            onPressed: androidLayout ? () => setState(() => favouritesOnly = false) : () => navigate(EchoPage.library),
+            child: const Text('Browse library'),
+          ),
         ]),
       ))),
       if (filtered.isNotEmpty) SliverPadding(
@@ -851,8 +958,8 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     ],
   ]);
 
-  Widget settingsBody() => embeddedStreaming ? EchoSettingsView(
-    demo: demo, demoEnabled: supportsLiveHost && !busy, onDemo: setDemo,
+  Widget settingsBody({ValueChanged<bool>? onDemo}) => embeddedStreaming ? EchoSettingsView(
+    demo: demo, demoEnabled: supportsLiveHost && !busy, onDemo: onDemo ?? setDemo,
     load: streamSettingsSnapshot, change: changeStreamSetting, action: invokeStreamSetting,
   ) : PanelPage(children: [
     const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
@@ -862,7 +969,7 @@ class _EchoScreenState extends State<EchoScreen> with WidgetsBindingObserver {
     Panel(child: Column(children: [
       SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Demo mode'),
           subtitle: Text(supportsLiveHost ? 'Use the sample game library' : 'Browser preview only'), value: demo,
-          onChanged: supportsLiveHost && !busy ? setDemo : null),
+          onChanged: supportsLiveHost && !busy ? (onDemo ?? setDemo) : null),
     ])),
     const SizedBox(height: 24),
     const Text('STREAMING', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
@@ -993,10 +1100,10 @@ class Sidebar extends StatelessWidget {
 
 class HeroBanner extends StatelessWidget {
   final Game game;
-  final bool demo, recentlyPlayed;
+  final bool demo, recentlyPlayed, useLaunchLabel;
   final VoidCallback? onPlay;
   final VoidCallback onDetails;
-  const HeroBanner({super.key, required this.game, required this.demo, required this.onPlay, required this.onDetails, required this.recentlyPlayed});
+  const HeroBanner({super.key, required this.game, required this.demo, required this.onPlay, required this.onDetails, required this.recentlyPlayed, this.useLaunchLabel = false});
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
     final wide = c.maxWidth > 580;
@@ -1019,7 +1126,7 @@ class HeroBanner extends StatelessWidget {
             if (demoTitle(game) != null) ...[const SizedBox(height: 8), Text(demoTitle(game)!.genre, style: const TextStyle(color: secondaryText))],
             const SizedBox(height: 20),
             Row(children: [
-              FilledButton.icon(onPressed: onPlay, icon: const Icon(Icons.play_arrow_rounded, size: 23), label: Text(demo ? 'Try launch' : 'Play now')),
+              FilledButton.icon(onPressed: onPlay, icon: const Icon(Icons.play_arrow_rounded, size: 23), label: Text(useLaunchLabel ? 'Launch' : demo ? 'Try launch' : 'Play now')),
               const SizedBox(width: 10),
               OutlinedButton(onPressed: onDetails, style: OutlinedButton.styleFrom(backgroundColor: const Color(0x77151b25), foregroundColor: Colors.white), child: const Text('Details')),
             ]),

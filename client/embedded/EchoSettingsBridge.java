@@ -1,6 +1,7 @@
 package com.limelight.preferences;
 
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
 import android.os.Bundle;
 import androidx.fragment.app.Fragment;
 import com.limelight.EditProfileActivity;
@@ -353,6 +354,17 @@ public final class EchoSettingsBridge {
     public boolean handle(MethodCall call, MethodChannel.Result result) {
         try {
             switch (call.method) {
+                case "settingsLaunchQuality":
+                    SharedPreferences launchPrefs = EchoGameProfile.editor(activity, call.argument("profile"));
+                    PreferenceConfiguration quality = PreferenceConfiguration.readPreferences(activity, launchPrefs);
+                    Map<String, Object> launchQuality = new HashMap<>();
+                    launchQuality.put("width", quality.width);
+                    launchQuality.put("height", quality.height);
+                    launchQuality.put("fps", (double) quality.fps);
+                    ConnectivityManager network = activity.getSystemService(ConnectivityManager.class);
+                    boolean metered = network != null && network.isActiveNetworkMetered();
+                    launchQuality.put("bitrate", metered ? quality.meteredBitrate : quality.bitrate);
+                    result.success(launchQuality); return true;
                 case "settingsSnapshot":
                     scope(call.argument("profile"));
                     result.success(snapshot()); return true;

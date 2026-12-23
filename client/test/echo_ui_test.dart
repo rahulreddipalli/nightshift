@@ -34,7 +34,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Details'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Game Settings'));
+    expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
+    await tester.tap(find.text('Adjust per game settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Use default (1440p)'));
     await tester.pumpAndSettle();
@@ -42,7 +43,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Try launch').last);
+    await tester.tap(find.text('Launch').last);
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
@@ -58,6 +59,32 @@ void main() {
     await tester.tap(find.text('Return to library'));
     await tester.pumpAndSettle();
     expect(find.text('Details'), findsOneWidget);
+  });
+
+  testWidgets('Android opens Settings and Origins from the library and filters favourites', (tester) async {
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NavigationBar), findsNothing);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Demo mode'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Demo Origin'));
+    await tester.pumpAndSettle();
+    expect(find.text('Origins'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to library'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilterChip, 'Favourites'));
+    await tester.pumpAndSettle();
+    expect(find.text('Afterlight'), findsNothing);
+    expect(find.text('Save your favourites'), findsOneWidget);
+    await tester.tap(find.text('Browse library'));
+    await tester.pumpAndSettle();
+    expect(find.text('Afterlight'), findsWidgets);
   });
 
   testWidgets('Origin directory groups saved and discovered PCs with distinct actions', (tester) async {
