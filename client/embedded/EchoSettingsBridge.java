@@ -106,7 +106,7 @@ public final class EchoSettingsBridge {
     private List<Map<String,Object>> rows(StreamSettings.SettingsFragment f, String[] keys) {
         List<Map<String,Object>> out = new ArrayList<>();
         for (String key : keys) {
-            if (merged(key)) continue; // inline custom controls replace these three rows.
+            if (merged(key) || (profile != null && !EchoGameProfile.allowsOverride(key))) continue;
             Preference p = f.findPreference(key);
             if (p == null || !p.isVisible()) continue;
             Map<String,Object> row = new HashMap<>();
@@ -234,9 +234,10 @@ public final class EchoSettingsBridge {
         Map<String, ?> after = model().getPrefs().getAll();
         SharedPreferences.Editor edit = EchoGameProfile.stored(activity, profile).edit();
         for (Map.Entry<String, ?> entry : after.entrySet()) {
-            if (entry.getKey().equals(key) ||
-                !Objects.equals(before.get(entry.getKey()), entry.getValue()))
-                EchoGameProfile.put(edit, entry.getKey(), entry.getValue());
+            String changedKey = entry.getKey();
+            if (EchoGameProfile.allowsOverride(changedKey) &&
+                (changedKey.equals(key) || !Objects.equals(before.get(changedKey), entry.getValue())))
+                EchoGameProfile.put(edit, changedKey, entry.getValue());
         }
         for (String removed : before.keySet()) {
             if (!after.containsKey(removed)) edit.remove(removed);
@@ -247,6 +248,8 @@ public final class EchoSettingsBridge {
 
     private Preference accessible(StreamSettings.SettingsFragment f, String key) {
         if (key == null) throw new IllegalArgumentException("Missing setting key");
+        if (profile != null && !EchoGameProfile.allowsOverride(key))
+            throw new IllegalArgumentException("This setting is managed in global Settings.");
         boolean known = false;
         for (EchoSettingsPages.Page page : EchoSettingsPages.ALL) {
             for (String k : page.basic) if (key.equals(k)) known = true;
