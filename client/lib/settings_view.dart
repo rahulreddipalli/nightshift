@@ -173,23 +173,32 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
       );
     final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
     final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
+    void goBack() {
+      if (saving) return;
+      if (hub) {
+        Navigator.of(context).maybePop();
+      } else {
+        back();
+      }
+    }
     return PopScope(
       canPop: hub && !saving,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop && !hub && !saving) back();
       },
-      child: widget.useToolbar ? Scaffold(
+      child: widget.useToolbar ? Actions(
+        actions: <Type, Action<Intent>>{
+          DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) {
+            goBack();
+            return null;
+          }),
+        },
+        child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
             tooltip: backLabel,
             icon: const BackButtonIcon(),
-            onPressed: saving ? null : () {
-              if (hub) {
-                Navigator.of(context).maybePop();
-              } else {
-                back();
-              }
-            },
+            onPressed: saving ? null : goBack,
           ),
           title: subtitle == null ? Text(title) : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -205,7 +214,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           ],
         ),
         body: SafeArea(child: content),
-      ) : content,
+      )) : content,
     );
   }
 }

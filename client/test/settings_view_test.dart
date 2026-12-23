@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nightshift/android_layout.dart';
 import 'package:nightshift/settings_view.dart';
 
 void main() {
@@ -85,6 +86,48 @@ void main() {
       expect(find.text('Open preferences'), findsOneWidget);
     });
   }
+
+  testWidgets('Adaptive settings retains its advanced menu and scroll position on resize', (tester) async {
+    tester.view.physicalSize = const Size(1024, 750);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final pages = <Map<String, dynamic>>[
+      {
+        'id': 'video', 'title': 'Video & display',
+        'basic': [{'key': 'hdr', 'title': 'HDR', 'kind': 'toggle'}],
+        'advanced': [
+          for (var i = 0; i < 30; i++)
+            {'key': 'setting_$i', 'title': 'Setting $i', 'kind': 'toggle'},
+        ],
+      },
+    ];
+    await tester.pumpWidget(MaterialApp(home: AndroidSettingsPanel(
+      animation: const AlwaysStoppedAnimation(1),
+      child: EchoSettingsView(
+        useToolbar: true, gameName: 'Afterlight', demo: false, demoEnabled: false,
+        onDemo: (_) {}, load: () async => pages,
+        change: (key, value) async => pages, action: (_) async => pages,
+      ),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Video & display'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced settings'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -330));
+    await tester.pumpAndSettle();
+    final position = tester.state<ScrollableState>(find.byType(Scrollable)).position;
+    final offset = position.pixels;
+    expect(offset, greaterThan(0));
+
+    tester.view.physicalSize = const Size(420, 800);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Advanced settings'), findsOneWidget);
+    expect(tester.getSize(find.byType(AppBar)).width, 420);
+    expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, offset);
+  });
 
   testWidgets('Resolution presets and custom selection are inline', (tester) async {
     final writes = <List<Object>>[];

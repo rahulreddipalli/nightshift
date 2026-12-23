@@ -1,4 +1,6 @@
 // ignore: deprecated_member_use
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -25,7 +27,7 @@ void main() {
     expect(find.text('Afterlight'), findsNothing);
   });
   testWidgets('Demo launch displays the selected game quality and can reconnect', (tester) async {
-    tester.view.physicalSize = const Size(1100, 900);
+    tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -94,6 +96,113 @@ void main() {
     await tester.tap(find.text('Browse library'));
     await tester.pumpAndSettle();
     expect(find.text('Afterlight'), findsWidgets);
+    final scroll = tester.widget<CustomScrollView>(library).controller!.position;
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(GameCard).last).bottom, lessThan(tester.getRect(card).top));
+  });
+
+  testWidgets('Short landscape puts search and favourites above the game grid', (tester) async {
+    tester.view.physicalSize = const Size(820, 380);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HeroBanner), findsNothing);
+    expect(find.byTooltip('Favourites'), findsOneWidget);
+    final game = find.widgetWithText(GameCard, 'Afterlight');
+    await tester.tap(game);
+    await tester.pumpAndSettle();
+    expect(find.text('Adjust per game settings'), findsOneWidget);
+    expect(tester.getCenter(find.text('Launch')).dx, greaterThan(410));
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+    await tester.pumpAndSettle();
+    expect(find.text('Adjust per game settings'), findsNothing);
+  });
+
+  testWidgets('Tablet game details and settings adapt to portrait without losing selection', (tester) async {
+    tester.view.physicalSize = const Size(1024, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(GameCard, 'Afterlight'));
+    await tester.pumpAndSettle();
+    final gameOptions = find.text('Adjust per game settings');
+    expect(tester.getCenter(gameOptions).dx, greaterThan(600));
+    await tester.tap(gameOptions);
+    await tester.pumpAndSettle();
+    final toolbar = find.widgetWithText(AppBar, 'Afterlight settings');
+    expect(tester.getSize(toolbar).width, lessThan(520));
+    expect(tester.getTopRight(toolbar).dx, greaterThan(900));
+
+    tester.view.physicalSize = const Size(430, 800);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(toolbar).width, 430);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(gameOptions, findsOneWidget);
+    expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
+  });
+
+  testWidgets('Book hinge separates the library and details; tabletop keeps a single pane', (tester) async {
+    tester.view.physicalSize = const Size(840, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fold = ValueNotifier(const DisplayFeature(
+      bounds: Rect.fromLTWH(410, 0, 20, 720),
+      type: DisplayFeatureType.hinge, state: DisplayFeatureState.unknown,
+    ));
+    addTearDown(fold.dispose);
+    await tester.pumpWidget(MaterialApp(builder: (context, child) => ValueListenableBuilder(
+      valueListenable: fold,
+      builder: (context, feature, _) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(displayFeatures: [feature]),
+        child: child!,
+      ),
+    ), home: const EchoScreen()));
+    await tester.pumpAndSettle();
+
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final details = find.text('Adjust per game settings');
+    expect(tester.getRect(library).right, lessThanOrEqualTo(410));
+    expect(tester.getRect(details).left, greaterThan(430));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(AppBar)).left, greaterThan(430));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    fold.value = const DisplayFeature(
+      bounds: Rect.fromLTWH(0, 350, 840, 20),
+      type: DisplayFeatureType.fold, state: DisplayFeatureState.postureHalfOpened,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(library).bottom, lessThanOrEqualTo(350));
+    expect(find.text('Adjust per game settings'), findsNothing);
+  });
+
+  testWidgets('Large text fits a narrow split-screen window', (tester) async {
+    tester.view.physicalSize = const Size(340, 620);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.8)),
+        child: child!,
+      ),
+      home: const EchoScreen(),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byTooltip('Settings'), findsOneWidget);
+    expect(find.text('Demo Origin'), findsOneWidget);
   });
 
   testWidgets('Origin directory groups saved and discovered PCs with distinct actions', (tester) async {

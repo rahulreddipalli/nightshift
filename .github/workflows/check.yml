@@ -67,6 +67,18 @@ jobs:
           path: |
             Nightshift-Echo.apk
             Nightshift-Echo-source.tar.gz
+      - name: Download the Android artifact for verification
+        uses: actions/download-artifact@v4
+        with:
+          name: echo-android-apk
+          path: verified-android
+      - name: Verify the downloaded Android artifact
+        run: |
+          cmp Nightshift-Echo.apk verified-android/Nightshift-Echo.apk
+          cmp Nightshift-Echo-source.tar.gz verified-android/Nightshift-Echo-source.tar.gz
+          unzip -tq verified-android/Nightshift-Echo.apk
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$BUILD_TOOLS/apksigner" verify verified-android/Nightshift-Echo.apk
       - name: Publish installable Android preview
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
