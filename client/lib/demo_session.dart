@@ -105,24 +105,34 @@ class InlineGamePlayer extends StatelessWidget {
     required this.video,
     this.artwork,
     required this.details,
-    this.description,
+    this.keepArtworkSize = false,
+    this.inlinePane,
+    this.artworkBoundsKey,
+    this.instantFullscreen = false,
+    this.onVideoPainted,
     this.onExpand,
   });
 
   static const transitionDuration = Duration(milliseconds: 320);
+  static const artworkRadius = 12.0;
   final double aspectRatio;
   final bool fullscreen;
   final Widget? video;
   final Widget? artwork;
   final Widget details;
-  final Widget? description;
   final VoidCallback? onExpand;
+  final bool keepArtworkSize;
+  final Rect? inlinePane;
+  final GlobalKey? artworkBoundsKey;
+  final bool instantFullscreen;
+  final VoidCallback? onVideoPainted;
 
   @override
   Widget build(BuildContext context) {
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : transitionDuration;
+    final duration =
+        instantFullscreen || MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : transitionDuration;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: fullscreen ? 1 : 0),
       duration: duration,
@@ -131,6 +141,8 @@ class InlineGamePlayer extends StatelessWidget {
         child: _GamePageLayout(
           aspectRatio: artwork == null ? aspectRatio : 16 / 9,
           expansion: expansion,
+          keepArtworkSize: keepArtworkSize,
+          inlinePane: inlinePane,
           previewScale:
               MediaQuery.textScalerOf(context).scale(1).clamp(1, 3).toDouble(),
           children: [
@@ -141,23 +153,29 @@ class InlineGamePlayer extends StatelessWidget {
                 child: IgnorePointer(ignoring: fullscreen, child: details),
               ),
             ),
-            ExcludeSemantics(
-              excluding: fullscreen,
-              child: description ?? const SizedBox.shrink(),
-            ),
-            ClipRect(
+            ClipRRect(
               key: const ValueKey('game-player'),
+              borderRadius: BorderRadius.circular(
+                keepArtworkSize && video == null ? artworkRadius : 0,
+              ),
               child: Semantics(
                 button: onExpand != null && !fullscreen,
                 label: onExpand != null && !fullscreen ? 'Expand player' : null,
                 child: GestureDetector(
+                  key: artworkBoundsKey,
                   onTap: fullscreen ? null : onExpand,
                   behavior: HitTestBehavior.opaque,
                   child: ColoredBox(
                     color: Colors.black,
                     child: _PlayerLayers(
                       artwork: artwork,
-                      video: video,
+                      skipArtworkFade: instantFullscreen,
+                      video: video == null
+                          ? null
+                          : _VideoPaintSignal(
+                              onPainted: onVideoPainted,
+                              child: video!,
+                            ),
                       aspectRatio: aspectRatio,
                     ),
                   ),
@@ -171,13 +189,48 @@ class InlineGamePlayer extends StatelessWidget {
   }
 }
 
+class _VideoPaintSignal extends SingleChildRenderObjectWidget {
+  const _VideoPaintSignal({required this.onPainted, required super.child});
+
+  final VoidCallback? onPainted;
+
+  @override
+  _RenderVideoPaintSignal createRenderObject(BuildContext context) =>
+      _RenderVideoPaintSignal()..onPainted = onPainted;
+
+  @override
+  void updateRenderObject(
+      BuildContext context, _RenderVideoPaintSignal renderObject) {
+    renderObject.onPainted = onPainted;
+  }
+}
+
+class _RenderVideoPaintSignal extends RenderProxyBox {
+  VoidCallback? onPainted;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    final callback = onPainted;
+    if (callback == null || size.isEmpty) return;
+    onPainted = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached) callback();
+    });
+  }
+}
+
 class _PlayerLayers extends StatefulWidget {
   const _PlayerLayers(
-      {required this.artwork, required this.video, required this.aspectRatio});
+      {required this.artwork,
+      required this.video,
+      required this.aspectRatio,
+      required this.skipArtworkFade});
 
   final Widget? artwork;
   final Widget? video;
   final double aspectRatio;
+  final bool skipArtworkFade;
 
   @override
   State<_PlayerLayers> createState() => _PlayerLayersState();
@@ -208,7 +261,7 @@ class _PlayerLayersState extends State<_PlayerLayers> {
         IgnorePointer(
           child: AnimatedOpacity(
             opacity: widget.video == null ? 1 : 0,
-            duration: reducedMotion
+            duration: reducedMotion || widget.skipArtworkFade
                 ? Duration.zero
                 : const Duration(milliseconds: 500),
             curve: Curves.easeInOut,
@@ -231,20 +284,25 @@ class _GamePageLayout extends MultiChildRenderObjectWidget {
     required this.aspectRatio,
     required this.expansion,
     required this.previewScale,
+    required this.keepArtworkSize,
+    required this.inlinePane,
     required super.children,
   });
 
   final double aspectRatio;
   final double expansion;
   final double previewScale;
+  final bool keepArtworkSize;
+  final Rect? inlinePane;
 
   @override
-  _RenderGamePage createRenderObject(BuildContext context) =>
-      _RenderGamePage(aspectRatio, expansion, previewScale);
+  _RenderGamePage createRenderObject(BuildContext context) => _RenderGamePage(
+      aspectRatio, expansion, previewScale, keepArtworkSize, inlinePane);
 
   @override
   void updateRenderObject(BuildContext context, _RenderGamePage renderObject) {
-    renderObject.updateGeometry(aspectRatio, expansion, previewScale);
+    renderObject.updateGeometry(
+        aspectRatio, expansion, previewScale, keepArtworkSize, inlinePane);
   }
 }
 
@@ -254,22 +312,29 @@ class _RenderGamePage extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _GamePageParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _GamePageParentData> {
-  _RenderGamePage(this._aspectRatio, this._expansion, this._previewScale);
+  _RenderGamePage(this._aspectRatio, this._expansion, this._previewScale,
+      this._keepArtworkSize, this._inlinePane);
 
   static const _previewLimit = .7;
 
   double _aspectRatio;
   double _expansion;
   double _previewScale;
+  bool _keepArtworkSize;
+  Rect? _inlinePane;
 
-  void updateGeometry(
-      double aspectRatio, double expansion, double previewScale) {
+  void updateGeometry(double aspectRatio, double expansion, double previewScale,
+      bool keepArtworkSize, Rect? inlinePane) {
     if (aspectRatio == _aspectRatio &&
         expansion == _expansion &&
-        previewScale == _previewScale) return;
+        previewScale == _previewScale &&
+        keepArtworkSize == _keepArtworkSize &&
+        inlinePane == _inlinePane) return;
     _aspectRatio = aspectRatio;
     _expansion = expansion;
     _previewScale = previewScale;
+    _keepArtworkSize = keepArtworkSize;
+    _inlinePane = inlinePane;
     markNeedsLayout();
   }
 
@@ -284,50 +349,64 @@ class _RenderGamePage extends RenderBox
   void performLayout() {
     size = constraints.biggest;
     final details = firstChild!;
-    final description = childAfter(details)!;
-    final player = childAfter(description)!;
-    final stackedDetailsWidth = math.min(size.width, 720.0);
+    final player = childAfter(details)!;
+    final pane = _inlinePane ?? (Offset.zero & size);
+    final stackedDetailsWidth = math.min(pane.width, 720.0);
     final preferredHeight =
-        math.min(size.width / _aspectRatio, size.height * _previewLimit) /
+        math.min(pane.width / _aspectRatio, pane.height * _previewLimit) /
             _previewScale;
-    final requiredHeight = details.getMaxIntrinsicHeight(stackedDetailsWidth);
-    final sideBySide = size.width > size.height &&
-        (size.height < 480 || preferredHeight + requiredHeight > size.height);
+    final requiredHeight = _keepArtworkSize
+        ? 0.0
+        : details.getMaxIntrinsicHeight(stackedDetailsWidth);
+    final sideBySide = pane.width > pane.height &&
+        (pane.height < 480 || preferredHeight + requiredHeight > pane.height);
     var sideDetailsWidth = math.max(
-      size.width * (1 - _previewLimit),
-      math.min(220.0, size.width / 2),
+      pane.width * (1 - _previewLimit),
+      math.min(220.0, pane.width / 2),
     );
-    if (sideBySide &&
-        details.getMaxIntrinsicHeight(sideDetailsWidth) > size.height) {
-      sideDetailsWidth = size.width / 2;
+    if (!_keepArtworkSize &&
+        sideBySide &&
+        details.getMaxIntrinsicHeight(sideDetailsWidth) > pane.height) {
+      sideDetailsWidth = pane.width / 2;
     }
 
+    final mediaColumn = pane.width - sideDetailsWidth;
+    final sideArtworkWidth = _keepArtworkSize
+        ? math.min(mediaColumn, pane.height * _aspectRatio)
+        : mediaColumn;
+    final sideArtworkHeight =
+        _keepArtworkSize ? sideArtworkWidth / _aspectRatio : pane.height;
     final inline = sideBySide
-        ? Rect.fromLTWH(0, 0, size.width - sideDetailsWidth, size.height)
+        ? Rect.fromLTWH(
+            (mediaColumn - sideArtworkWidth) / 2,
+            (pane.height - sideArtworkHeight) / 2,
+            sideArtworkWidth,
+            sideArtworkHeight,
+          )
         : Rect.fromLTWH(
             0,
             0,
-            size.width,
-            math.min(
-                preferredHeight, math.max(0, size.height - requiredHeight)));
+            pane.width,
+            _keepArtworkSize
+                ? math.min(
+                    pane.width / _aspectRatio, pane.height * _previewLimit)
+                : math.min(
+                    preferredHeight, math.max(0, pane.height - requiredHeight)),
+          );
     final detailsWidth = sideBySide ? sideDetailsWidth : stackedDetailsWidth;
     final detailsOffset = sideBySide
-        ? Offset(inline.right, 0)
-        : Offset((size.width - detailsWidth) / 2, inline.bottom);
-    final detailsHeight = size.height - detailsOffset.dy;
+        ? Offset(mediaColumn, 0)
+        : Offset((pane.width - detailsWidth) / 2, inline.bottom);
+    final detailsHeight = pane.height - detailsOffset.dy;
 
     details.layout(
         BoxConstraints.tightFor(width: detailsWidth)
             .copyWith(maxHeight: detailsHeight),
         parentUsesSize: true);
-    _position(details, detailsOffset);
+    _position(details, pane.topLeft + detailsOffset);
 
-    final descriptionHeight = detailsHeight - details.size.height;
-    description.layout(BoxConstraints.tightFor(width: detailsWidth)
-        .copyWith(maxHeight: descriptionHeight));
-    _position(description, detailsOffset.translate(0, details.size.height));
-
-    final frame = Rect.lerp(inline, Offset.zero & size, _expansion)!;
+    final frame =
+        Rect.lerp(inline.shift(pane.topLeft), Offset.zero & size, _expansion)!;
     player.layout(BoxConstraints.tight(frame.size));
     _position(player, frame.topLeft);
   }

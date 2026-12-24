@@ -51,11 +51,15 @@ class DemoFixtureCatalog extends GameCatalog {
       super.warm(games);
 }
 
-GameCatalog demoCatalogFixture() {
+GameCatalog demoCatalogFixture(
+    {Map<String, dynamic> firstGameMetadata = const {}}) {
   final cache = MemoryCatalogCache();
   for (final entry in steamFixtureTitles.entries) {
     cache.entries['meta-steam-${entry.key}-english'] = CatalogEntry(
-      Uint8List.fromList(utf8.encode(jsonEncode({'name': entry.value}))),
+      Uint8List.fromList(utf8.encode(jsonEncode({
+        'name': entry.value,
+        if (entry.key == steamFixtureTitles.keys.first) ...firstGameMetadata,
+      }))),
       DateTime.now(),
     );
   }

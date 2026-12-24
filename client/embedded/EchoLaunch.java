@@ -7,6 +7,12 @@ import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import androidx.core.view.OneShotPreDrawListener;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.ImageView;
 import java.io.File;
@@ -20,6 +26,7 @@ import io.flutter.plugin.common.MethodChannel;
 public final class EchoLaunch {
     private static final String EXTRA = "com.nightshift.echo.LAUNCH_ATTEMPT";
     private static final String ARTWORK = "com.nightshift.echo.LAUNCH_ARTWORK";
+    private static final String CINEMATIC = "com.nightshift.echo.CINEMATIC_LAUNCH";
     private static final String REDUCED_MOTION = "com.nightshift.echo.REDUCED_MOTION";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static String pendingId;
@@ -45,16 +52,31 @@ public final class EchoLaunch {
         return activity.getIntent().hasExtra(EXTRA);
     }
 
+    public static boolean isCinematic(Intent intent) {
+        return intent.getBooleanExtra(CINEMATIC, false);
+    }
+
+    public static void coverWindow(Activity activity) {
+        if (!isCinematic(activity.getIntent())) return;
+        activity.getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(
+            activity.getWindow(), activity.getWindow().getDecorView());
+        bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        bars.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
     public static void inherit(Activity from, Intent to) {
         String id = from.getIntent().getStringExtra(EXTRA);
         if (id == null) return;
         to.putExtra(EXTRA, id);
+        to.putExtra(CINEMATIC, isCinematic(from.getIntent()));
         to.putExtra(ARTWORK, from.getIntent().getStringExtra(ARTWORK));
         to.putExtra(REDUCED_MOTION, from.getIntent().getBooleanExtra(REDUCED_MOTION, false));
     }
 
-    public static void attachArtwork(Activity activity, Intent intent, String path, boolean reduceMotion) {
+    public static void attachArtwork(Activity activity, Intent intent, String path, boolean reduceMotion, boolean cinematic) {
         intent.putExtra(REDUCED_MOTION, reduceMotion);
+        intent.putExtra(CINEMATIC, cinematic);
         if (path == null) return;
         try {
             File root = new File(activity.getFilesDir(), "echo-catalog-v1").getCanonicalFile();
@@ -73,17 +95,20 @@ public final class EchoLaunch {
         private final Activity activity;
         private final ImageView overlay;
         private final long duration;
+        private final boolean cinematic;
+        private Bitmap artworkBitmap;
         private boolean presented;
         private boolean closing;
         private boolean disposed;
 
         private PlaybackArtwork(Activity activity, ViewGroup content) {
             this.activity = activity;
+            cinematic = isCinematic(activity.getIntent());
             duration = activity.getIntent().getBooleanExtra(REDUCED_MOTION, false) ||
-                !android.animation.ValueAnimator.areAnimatorsEnabled() ? 0 : 500;
+                (Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled()) ? 0 : 500;
             overlay = new ImageView(activity);
             overlay.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            overlay.setBackgroundColor(0xff101726);
+            overlay.setBackgroundColor(cinematic ? Color.BLACK : 0xff101726);
             overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             overlay.setFocusable(false);
             overlay.setClickable(false);
@@ -92,7 +117,7 @@ public final class EchoLaunch {
         }
 
         public static PlaybackArtwork show(Activity activity) {
-            if (!isManaged(activity) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null;
+            if (!isManaged(activity) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
             ViewGroup content = activity.findViewById(android.R.id.content);
             if (content == null) return null;
             PlaybackArtwork artwork = new PlaybackArtwork(activity, content);
@@ -116,7 +141,10 @@ public final class EchoLaunch {
                 Bitmap bitmap = BitmapFactory.decodeFile(path, options);
                 if (bitmap != null) MAIN.post(() -> {
                     if (disposed) bitmap.recycle();
-                    else overlay.setImageBitmap(bitmap);
+                    else {
+                        artworkBitmap = bitmap;
+                        if (!cinematic || closing) overlay.setImageBitmap(bitmap);
+                    }
                 });
             }, "Echo artwork").start();
         }
@@ -124,6 +152,18 @@ public final class EchoLaunch {
         public void firstFrame() {
             if (presented || disposed || closing) return;
             presented = true;
+            if (cinematic) {
+                coverWindow(activity);
+                // Wait for the native fullscreen layout traversal after the codec frame.
+                OneShotPreDrawListener.add(overlay, this::reveal);
+                overlay.requestLayout();
+                return;
+            }
+            reveal();
+        }
+
+        private void reveal() {
+            if (disposed || closing) return;
             if (duration == 0) {
                 overlay.setVisibility(View.INVISIBLE);
                 return;
@@ -135,9 +175,14 @@ public final class EchoLaunch {
 
         public boolean beforeFinish(Runnable finish) {
             if (closing) return true;
-            if (!presented || disposed || duration == 0 || activity.isInPictureInPictureMode()) return false;
+            if (!presented || disposed || duration == 0 ||
+                (Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode())) return false;
             closing = true;
             overlay.animate().cancel();
+            if (cinematic) {
+                overlay.setBackgroundColor(0xff101726);
+                overlay.setImageBitmap(artworkBitmap);
+            }
             overlay.setVisibility(View.VISIBLE);
             overlay.animate().alpha(1).setDuration(duration)
                 .setInterpolator(new AccelerateDecelerateInterpolator())
@@ -149,6 +194,7 @@ public final class EchoLaunch {
             disposed = true;
             overlay.animate().cancel();
             overlay.setImageDrawable(null);
+            artworkBitmap = null;
         }
     }
 

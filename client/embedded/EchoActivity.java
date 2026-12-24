@@ -1,6 +1,7 @@
 package com.nightshift.gaming;
 
 import android.content.Intent;
+import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -21,6 +22,21 @@ public class EchoActivity extends FlutterFragmentActivity {
     public void invalidateSettingsModel() {
         if (settingsModel != null) settingsModel.invalidate();
     }
+    @Override protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(false);
+        controller.setAppearanceLightNavigationBars(false);
+    }
+
     @Override public void onConfigurationChanged(@NonNull android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         invalidateSettingsModel();
@@ -95,7 +111,8 @@ public class EchoActivity extends FlutterFragmentActivity {
                             intent.putExtra("Name", host);
                             intent.putExtra("AppName", game);
                             EchoLaunch.attachArtwork(this, intent, call.argument("artworkPath"),
-                                Boolean.TRUE.equals(call.argument("reduceMotion")));
+                                Boolean.TRUE.equals(call.argument("reduceMotion")),
+                                Boolean.TRUE.equals(call.argument("cinematicLaunch")));
                             if (hostUuid != null && !hostUuid.trim().isEmpty())
                                 intent.putExtra("UUID", hostUuid);
                             if (gameUuid != null && !gameUuid.trim().isEmpty())
@@ -113,6 +130,7 @@ public class EchoActivity extends FlutterFragmentActivity {
                             if (!EchoLaunch.begin(this, intent, result)) return;
                             try {
                                 startActivity(intent);
+                                if (EchoLaunch.isCinematic(intent)) overridePendingTransition(0, 0);
                             } catch (RuntimeException error) {
                                 EchoLaunch.report(intent, "failed", "Could not open the streaming player.");
                             }

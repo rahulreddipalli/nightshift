@@ -24,6 +24,8 @@ def patch_launch(artemis: Path) -> None:
     private void echoStartActivities(Intent[] intents) {
         try {
             startActivities(intents);
+            if (com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))
+                overridePendingTransition(0, 0);
             echoHandedOff = true;
         } catch (RuntimeException error) {
             if (!com.nightshift.gaming.EchoLaunch.isManaged(this)) throw error;
@@ -47,12 +49,20 @@ def patch_launch(artemis: Path) -> None:
     if source.count(start) != 3 or source.count(error) != 13:
         raise ValueError("Artemis shortcut launch paths changed")
     source = source.replace(start, "echoStartActivities(intentStack.toArray(new Intent[]{}));")
-    shortcut.write_text(source.replace(error, "echoStartupError("))
+    source = source.replace(error, "echoStartupError(")
+    anchor = "        super.onCreate(savedInstanceState);"
+    source = once(source, anchor, anchor +
+        "\n        com.nightshift.gaming.EchoLaunch.coverWindow(this);")
+    anchor = "        blockingLoadSpinner = SpinnerDialog.displayDialog(this,"
+    source = once(source, anchor,
+        "        if (!com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))\n    " + anchor)
+    shortcut.write_text(source)
 
     game = java / "Game.java"
     source = game.read_text()
     source = once(source, "        setContentView(R.layout.activity_game);",
         """        setContentView(R.layout.activity_game);
+        com.nightshift.gaming.EchoLaunch.coverWindow(this);
         echoArtwork = com.nightshift.gaming.EchoLaunch.PlaybackArtwork.show(this);""")
     source = once(source, "// --- Force tight thresholds (prefConfig.forceTightThresholds) ---",
         """        if (echoArtwork != null) decoderRenderer.setEchoFirstFrameListener(echoArtwork::firstFrame);
@@ -91,6 +101,11 @@ def patch_launch(artemis: Path) -> None:
     source = source[:terminal] + (
         '        com.nightshift.gaming.EchoLaunch.report(this, "failed", "Could not start the stream.");\n'
     ) + source[terminal:]
+    anchor = "        spinner = SpinnerDialog.displayDialog(this,"
+    source = once(source, anchor,
+        "        if (!com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))\n    " + anchor)
+    anchor = "            spinner.setMessage(getResources().getString(R.string.unlocking_or_starting));"
+    source = once(source, anchor, "            if (spinner != null)\n    " + anchor)
     game.write_text(source)
 
     renderer = java / "binding/video/MediaCodecDecoderRenderer.java"

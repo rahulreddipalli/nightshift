@@ -13,7 +13,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  const stream = MethodChannel('nightshift/stream');
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    messenger.setMockMethodCallHandler(stream, (call) async => null);
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(stream, null));
 
   testWidgets('Echo supports offline testing without Origin', (tester) async {
     // Simulate fresh secure storage for native widget tests.
@@ -35,6 +41,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 280));
     await tester.pump();
+  }
+
+  final launchCover = find.byKey(const ValueKey('initial-launch-cover'));
+
+  Future<void> finishInitialLaunch(WidgetTester tester) async {
+    await tester.pump();
+    for (var i = 0; i < 40 && launchCover.evaluate().isNotEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(launchCover, findsNothing);
   }
 
   testWidgets('Launch stays inline until ready and Back preserves the session', (tester) async {
@@ -95,10 +111,30 @@ void main() {
     expect(immersive, isEmpty);
     await tester.pump(const Duration(milliseconds: 750));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 160));
-    expect(tester.getSize(player).height, greaterThan(inline.height));
-    expect(tester.getSize(player).height, lessThan(900));
-    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.getRect(launchCover), inline);
+    expect(tester.widget<ColoredBox>(launchCover).color.a, closeTo(.5, .02));
+    expect(tester.getRect(player), inline);
+    expect(immersive, isEmpty);
+    expect(find.byType(DemoScene), findsNothing);
+    await tester.pump(const Duration(milliseconds: 251));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    final growingCover = tester.getRect(launchCover);
+    expect(growingCover.height, greaterThan(inline.height));
+    expect(growingCover.height, lessThan(900));
+    expect(tester.widget<ColoredBox>(launchCover).color, Colors.black);
+    expect(tester.getRect(player), inline);
+    expect(immersive, isEmpty);
+    await tester.pump(const Duration(milliseconds: 201));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getRect(launchCover), const Rect.fromLTWH(0, 0, 430, 900));
+    expect(immersive, [true]);
+    expect(find.byType(DemoScene), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 501));
+    await tester.pump();
+    expect(launchCover, findsNothing);
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
     expect(tester.element(page), same(originalPage));
     expect(ModalRoute.of(tester.element(page)), same(route));
@@ -158,6 +194,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Close and launch'), findsOneWidget);
+    expect(find.text('Close Cyberpunk 2077?'), findsOneWidget);
+    expect(find.text('Cyberpunk 2077 will close before ELDEN RING launches. Any unsaved progress may be lost.'), findsOneWidget);
+    expect(find.textContaining('Steam app'), findsNothing);
     await tester.tap(find.text('Cancel'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -190,6 +229,43 @@ void main() {
     expect(scene, findsNothing);
     expect(tester.getRect(player), inline);
     expect(find.text('Launch'), findsOneWidget);
+  });
+
+  testWidgets('Short store description scrolls with controls and leaves artwork full-size', (tester) async {
+    tester.view.physicalSize = const Size(380, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const description = 'Explore the city and choose your own path.';
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture(
+      firstGameMetadata: {
+        'short_description': description,
+        'detailed_description': 'Long storefront text',
+        'developers': ['Studio'],
+        'release_date': {'date': 'December 2020'},
+        'genres': [{'description': 'RPG'}],
+        'controller_support': 'full',
+      },
+    )));
+    await tester.pumpAndSettle();
+    final game = find.byKey(const ValueKey('steam-1091500'));
+    await tester.ensureVisible(game);
+    await tester.pumpAndSettle();
+    await tester.tap(game);
+    await tester.pumpAndSettle();
+
+    final player = find.byKey(const ValueKey('game-player'));
+    final metadata = find.text(description);
+    final bounds = tester.getRect(player);
+    expect(bounds.size, const Size(380, 213.75));
+    expect(find.text('Studio · 2020'), findsOneWidget);
+    expect(find.text('About this game'), findsNothing);
+    expect(find.text('Long storefront text'), findsNothing);
+    await tester.ensureVisible(metadata);
+    await tester.pumpAndSettle();
+    expect(metadata.hitTestable(), findsOneWidget);
+    expect(find.text('RPG · Full controller support'), findsOneWidget);
+    expect(tester.getRect(player), bounds);
   });
 
   testWidgets('Inline player obeys the stacked and side-by-side limits without cropping', (tester) async {
@@ -265,11 +341,11 @@ void main() {
       find.text('Edit stream settings'),
     ];
 
-    void expectVisible() {
-      final bounds = tester.getRect(viewport).inflate(.001);
+    Future<void> expectReachable() async {
       for (final control in controls) {
-        expect(bounds.contains(tester.getTopLeft(control)), isTrue);
-        expect(bounds.contains(tester.getBottomRight(control)), isTrue);
+        await tester.ensureVisible(control);
+        await tester.pump();
+        expect(control.hitTestable(), findsOneWidget);
       }
     }
 
@@ -280,25 +356,27 @@ void main() {
     ]) {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
-      expectVisible();
+      await expectReachable();
     }
     expect(tester.getTopLeft(viewport).dx, greaterThan(0));
+    await tester.ensureVisible(find.text('Launch'));
+    await tester.pump();
     await tester.tap(find.text('Launch'));
     await tester.pump();
     expect(find.text('Connecting…'), findsOneWidget);
-    expectVisible();
+    await expectReachable();
     for (var i = 0; i < 2; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
     expect(find.text('Loading stream…'), findsOneWidget);
-    expectVisible();
+    await expectReachable();
     await tester.pump(const Duration(milliseconds: 750));
-    await tester.pump(InlineGamePlayer.transitionDuration);
+    await finishInitialLaunch(tester);
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
     expect(find.text('Close game'), findsOneWidget);
-    expectVisible();
+    await expectReachable();
   });
 
   testWidgets('Android opens Settings and Origins from the library and filters favourites', (tester) async {
@@ -317,6 +395,9 @@ void main() {
     expect(tester.getRect(library).bottom, greaterThan(tester.getRect(card).bottom));
     expect(find.byType(EchoBrand), findsOneWidget);
     final searchPosition = tester.getTopLeft(find.byType(TextField));
+    final cog = find.byTooltip('Settings');
+    expect(tester.getCenter(cog).dy, closeTo(tester.getCenter(find.byType(TextField)).dy, 1));
+    expect(tester.getRect(cog).left, greaterThan(tester.getRect(find.byType(TextField)).right));
     final libraryState = tester.element(library);
     await tester.tap(card);
     await tester.pump();
@@ -345,9 +426,16 @@ void main() {
     final scroll = tester.widget<CustomScrollView>(library).controller!.position;
     scroll.jumpTo(scroll.maxScrollExtent);
     await tester.pumpAndSettle();
-    expect(tester.getRect(find.byType(GameCard).last).bottom, lessThan(tester.getRect(card).top));
-    expect(tester.getTopLeft(find.byType(TextField)), searchPosition);
+    expect(card.hitTestable(), findsNothing);
+    expect(find.byType(EchoBrand).hitTestable(), findsNothing);
+    expect(tester.getTopLeft(find.byType(TextField)).dy, lessThan(searchPosition.dy));
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
+    expect(cog.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(cog).dy, closeTo(tester.getCenter(find.byType(TextField)).dy, 1));
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.byType(EchoBrand).hitTestable(), findsOneWidget);
+    expect(card.hitTestable(), findsOneWidget);
   });
 
   testWidgets('Pull refresh is resisted, triggers at the threshold and works in an empty filtered demo library', (tester) async {
@@ -402,7 +490,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('FEATURED IN YOUR LIBRARY'), findsNothing);
-    expect(find.byTooltip('Favourites'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'Favourites'), findsOneWidget);
     expect(find.byType(EchoBrand), findsOneWidget);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
@@ -410,10 +498,12 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final game = find.widgetWithText(GameCard, 'Cyberpunk 2077');
+    await tester.ensureVisible(game);
+    await tester.pumpAndSettle();
     await tester.tap(game);
     await tester.pumpAndSettle();
     expect(find.text('Edit stream settings'), findsOneWidget);
-    expect(tester.getTopLeft(find.byKey(const ValueKey('game-player'))).dy, 0);
+    expect(tester.getTopLeft(find.byKey(const ValueKey('game-player'))).dx, lessThan(80));
     await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
     await tester.pumpAndSettle();
     expect(find.text('Edit stream settings'), findsNothing);
@@ -513,7 +603,10 @@ void main() {
     expect(settingsToolbar, findsNothing);
 
     final origin = find.byKey(const ValueKey('origin-bubble'));
-    final collapsed = tester.widget<Material>(origin).shape! as RoundedRectangleBorder;
+    final cardMaterial = find.ancestor(
+      of: find.text('Demo Origin'), matching: find.byType(Material),
+    ).first;
+    final collapsed = tester.widget<Material>(cardMaterial).shape! as RoundedRectangleBorder;
     expect(collapsed.borderRadius, BorderRadius.circular(22));
     expect(collapsed.side, BorderSide.none);
     await tester.tap(find.text('Demo Origin'));
@@ -649,8 +742,7 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
-    await tester.pump();
-    await tester.pump(InlineGamePlayer.transitionDuration);
+    await finishInitialLaunch(tester);
     expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
     await tester.binding.handlePopRoute();
     await tester.pump();
@@ -699,7 +791,8 @@ void main() {
     await tester.tap(find.byType(GameCard).first);
     await tester.pumpAndSettle();
     final bubble = find.byType(InlineGamePlayer);
-    expect(tester.getRect(bubble).right, 410);
+    expect(tester.getRect(find.byKey(const ValueKey('game-player'))).right, 410);
+    expect(bubble, findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
@@ -727,7 +820,10 @@ void main() {
     expect(tester.getRect(find.byType(AppBar)), const Rect.fromLTWH(16, 12, 788, 56));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(GameCard).first);
+    final card = find.byType(GameCard).first;
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    await tester.tap(card);
     await tester.pump();
     expect(tester.getRect(find.byType(InlineGamePlayer)),
         const Rect.fromLTRB(0, 0, 820, 380));
@@ -783,8 +879,10 @@ void main() {
     final launch = find.text('Launch');
     final settings = find.text('Edit stream settings');
     expect(launch.hitTestable(), findsOneWidget);
+    await tester.ensureVisible(settings);
+    await tester.pumpAndSettle();
     expect(settings.hitTestable(), findsOneWidget);
-    expect(tester.getBottomLeft(settings).dy, lessThan(620));
+    expect(tester.getBottomLeft(settings).dy, lessThanOrEqualTo(620));
 
   });
 

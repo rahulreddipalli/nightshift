@@ -19,6 +19,7 @@ void main() {
   const output = String.fromEnvironment('ECHO_CAPTURE_OUTPUT');
   const fontFile = String.fromEnvironment('ECHO_CAPTURE_FONT');
   const iconFile = String.fromEnvironment('ECHO_CAPTURE_ICONS');
+  const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
   testWidgets('Capture phone, landscape and tablet catalog screens',
       skip: fixture.isEmpty ||
           output.isEmpty ||
@@ -33,12 +34,13 @@ void main() {
         cache.entries['art-steam-steam-$id-$asset'] = CatalogEntry(
             File('$fixture/$id-$asset').readAsBytesSync(), DateTime.now());
       }
-      for (final screenshot in data['screenshots'] as List? ?? []) {
-        screenshot.remove('path_thumbnail');
-      }
       cache.entries['meta-steam-$id-english'] = CatalogEntry(
           Uint8List.fromList(utf8.encode(jsonEncode(data))), DateTime.now());
     }
+    const stream = MethodChannel('nightshift/stream');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(stream, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(stream, null));
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     final font = File(fontFile).readAsBytesSync();
@@ -60,6 +62,18 @@ void main() {
       key: captureKey,
       child: EchoApp(catalog: DemoFixtureCatalog(cache)),
     ));
+    Future<void> writeFrame(String path) async {
+      await tester.runAsync(() async {
+        final render = captureKey.currentContext!.findRenderObject()!
+            as RenderRepaintBoundary;
+        final picture = await render.toImage();
+        final bytes =
+            (await picture.toByteData(format: ui.ImageByteFormat.png))!;
+        await File(path).writeAsBytes(bytes.buffer.asUint8List());
+        picture.dispose();
+      });
+    }
+
     Future<void> capture(String name) async {
       for (var i = 0; i < 4; i++) {
         await tester.pumpAndSettle();
@@ -68,16 +82,7 @@ void main() {
         });
       }
       await tester.pump();
-      await tester.runAsync(() async {
-        final render = captureKey.currentContext!.findRenderObject()!
-            as RenderRepaintBoundary;
-        final picture = await render.toImage();
-        final bytes =
-            (await picture.toByteData(format: ui.ImageByteFormat.png))!;
-        await File('$output/$name.png')
-            .writeAsBytes(bytes.buffer.asUint8List());
-        picture.dispose();
-      });
+      await writeFrame('$output/$name.png');
     }
 
     await capture('echo-library-phone');
@@ -92,5 +97,56 @@ void main() {
     await capture('echo-settings-tablet');
     tester.view.physicalSize = const Size(430, 900);
     await capture('echo-settings-phone');
+
+    if (motionOutput.isNotEmpty) {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      var sequence = 0;
+      Future<void> frame() async {
+        await tester.pump(const Duration(milliseconds: 50));
+        await writeFrame(
+            '$motionOutput/${(sequence++).toString().padLeft(4, '0')}.png');
+      }
+
+      Future<void> frames(int count) async {
+        for (var i = 0; i < count; i++) {
+          await frame();
+        }
+      }
+
+      Future<void> scroll(double step) async {
+        final gesture = await tester.startGesture(const Offset(223, 670));
+        for (var i = 0; i < 8; i++) {
+          await gesture.moveBy(Offset(0, step));
+          await frame();
+        }
+        await gesture.up();
+        await frames(6);
+      }
+
+      await frames(8);
+      await scroll(-32);
+      await scroll(32);
+      await tester.pumpAndSettle();
+      final game = find.widgetWithText(GameCard, 'Cyberpunk 2077');
+      await tester.ensureVisible(game);
+      await tester.tap(game);
+      await frames(12);
+      final player = find.byKey(const ValueKey('game-player'));
+      await tester.tap(find.text('Launch'));
+      await frames(85);
+      final launchCover = find.byKey(const ValueKey('initial-launch-cover'));
+      expect(launchCover, findsNothing);
+      await tester.binding.handlePopRoute();
+      await frames(18);
+      await tester.tapAt(tester.getCenter(player));
+      await frames(18);
+      expect(launchCover, findsNothing);
+      await tester.binding.handlePopRoute();
+      await frames(18);
+      await tester.tap(find.text('Close game'));
+      await frames(25);
+      expect(find.text('Launch'), findsOneWidget);
+    }
   });
 }

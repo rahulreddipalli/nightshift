@@ -15,6 +15,7 @@ class ArtworkSettings extends StatefulWidget {
 class _ArtworkSettingsState extends State<ArtworkSettings> {
   final _key = TextEditingController();
   bool _busy = false;
+  bool _showKey = false;
   String? _message;
 
   @override
@@ -51,8 +52,7 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
   }
 
   Future<void> _copy(String url) async {
-    await Clipboard.setData(const ClipboardData(
-        text: 'https://www.steamgriddb.com/profile/preferences/api'));
+    await Clipboard.setData(ClipboardData(text: url));
     if (mounted) setState(() => _message = 'Key page link copied.');
   }
 
@@ -60,9 +60,10 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: widget.catalog,
         builder: (context, _) => ExpansionTile(
+          key: const PageStorageKey('game-artwork-expansion'),
           tilePadding: EdgeInsets.zero,
           leading: const Icon(Icons.image_outlined),
-          title: const Text('Artwork'),
+          title: const Text('Game Artwork'),
           subtitle: const Text('Steam and optional SteamGridDB artwork'),
           children: [
             Align(
@@ -76,13 +77,21 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
                 })),
             const SizedBox(height: 8),
             TextField(
+              key: const PageStorageKey('steamgriddb-key-field'),
               controller: _key,
               enabled: !_busy,
-              obscureText: true,
+              obscureText: !_showKey,
               autocorrect: false,
               enableSuggestions: false,
-              decoration:
-                  const InputDecoration(labelText: 'SteamGridDB API key'),
+              decoration: InputDecoration(
+                labelText: 'SteamGridDB API key',
+                suffixIcon: IconButton(
+                  tooltip: _showKey ? 'Hide API key' : 'Show API key',
+                  onPressed: () => setState(() => _showKey = !_showKey),
+                  icon:
+                      Icon(_showKey ? Icons.visibility_off : Icons.visibility),
+                ),
+              ),
             ),
             Wrap(spacing: 8, children: [
               TextButton(
@@ -98,8 +107,15 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
                   onPressed: _busy ? null : _openKeyPage,
                   child: const Text('Generate an API key')),
               TextButton(
-                  onPressed:
-                      _busy ? null : () => _run(widget.catalog.removeKey),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            await widget.catalog.removeKey();
+                            if (mounted) {
+                              _key.clear();
+                              _showKey = false;
+                            }
+                          }),
                   child: const Text('Remove key')),
               TextButton(
                   onPressed: _busy

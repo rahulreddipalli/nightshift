@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import 'resolution_fields.dart';
+
 typedef SettingsRows = List<Map<String, dynamic>>;
 typedef SettingWrite = Future<bool> Function(String key, Object value);
 
@@ -165,7 +167,6 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             for (final p in pages)
               routeTile(_icons[p['id']] ?? Icons.tune, _str(p['title']), _str(p['summary']),
                 () => open(_str(p['id']))),
-            if (widget.artworkSettings != null) widget.artworkSettings!,
             const SizedBox(height: 16),
             if (widget.gameName == null) Text('Nightshift Echo · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
           ] else ...[
@@ -174,6 +175,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               enabled: !saving && setting['enabled'] != false, write: write,
               action: (key) => mutate(() => widget.action(key)),
             )),
+            if (!advanced && category == 'interface' && widget.artworkSettings != null)
+              widget.artworkSettings!,
             if (!advanced && hasAdvanced)
               routeTile(Icons.tune, 'Advanced settings', '', () => open(category, advancedPage: true)),
           ],
@@ -378,6 +381,7 @@ class InlineSettingChoice extends StatefulWidget {
 }
 class _InlineSettingChoiceState extends State<InlineSettingChoice> {
   bool editing = false;
+  String? resolutionSeed;
   final controller = TextEditingController();
   @override void dispose() { controller.dispose(); super.dispose(); }
   String get customKey => _str(widget.setting['customKey']);
@@ -425,23 +429,42 @@ class _InlineSettingChoiceState extends State<InlineSettingChoice> {
         if (customKey.isEmpty || !matches(_str(option['value']), custom))
           radio(_str(option['label']), !editing && current == _str(option['value']),
             widget.enabled ? () {
-              setState(() => editing = false);
+              setState(() { editing = false; resolutionSeed = null; });
               widget.write(_str(s['key']), _str(option['value']));
             } : null),
       if (customKey.isNotEmpty) ...[
         radio(resolution ? 'Custom resolution' : 'Custom refresh rate', editing || isCustom,
-          widget.enabled ? () => setState(() {
-            editing = true;
-            controller.text = custom.isNotEmpty ? custom : '';
-          }) : null,
+          widget.enabled ? () {
+            if (resolution) {
+              if (editing || isCustom) return;
+              setState(() {
+                resolutionSeed = custom.isNotEmpty ? custom : current;
+                editing = true;
+              });
+              if (parseCustomResolution(custom) != null) widget.write(customKey, custom);
+            } else {
+              setState(() {
+                editing = true;
+                controller.text = custom;
+              });
+            }
+          } : null,
           subtitle: custom.isEmpty ? null : resolution ? custom.replaceAll('x', ' × ') : custom + ' Hz'),
-        if (editing) Padding(padding: const EdgeInsets.fromLTRB(10, 4, 6, 8),
+        if (resolution && (editing || isCustom))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 6, 8),
+            child: ResolutionFields(
+              initialValue: resolutionSeed ?? custom,
+              enabled: widget.enabled,
+              onSave: (value) => widget.write(customKey, value),
+            ),
+          ),
+        if (editing && !resolution) Padding(padding: const EdgeInsets.fromLTRB(10, 4, 6, 8),
           child: Column(children: [
             TextField(controller: controller, autofocus: true, enabled: widget.enabled,
-              keyboardType: resolution ? TextInputType.text : const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               textInputAction: TextInputAction.done, onSubmitted: (_) => apply(),
-              decoration: InputDecoration(labelText: resolution ? 'Width × height' : 'Refresh rate (Hz)',
-                hintText: resolution ? '3840x2160' : '120')),
+              decoration: const InputDecoration(labelText: 'Refresh rate (Hz)', hintText: '120')),
             Row(mainAxisAlignment: MainAxisAlignment.end, children: [
               TextButton(onPressed: () => setState(() => editing = false), child: const Text('Cancel')),
               FilledButton(onPressed: widget.enabled ? apply : null, child: const Text('Apply')),
