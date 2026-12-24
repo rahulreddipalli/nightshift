@@ -48,7 +48,9 @@ def prepare_module(module: pathlib.Path) -> str:
     pubspec = (CLIENT / "pubspec.yaml").read_text()
     (module / "pubspec.yaml").write_text(pubspec.rstrip() + "\n" + match.group())
     shutil.copytree(CLIENT / "lib", module / "lib", dirs_exist_ok=True)
-    shutil.copytree(CLIENT / "assets", module / "assets", dirs_exist_ok=True)
+    assets = CLIENT / "assets"
+    if assets.is_dir():
+        shutil.copytree(assets, module / "assets", dirs_exist_ok=True)
     if (CLIENT / "pubspec.lock").is_file():
         shutil.copyfile(CLIENT / "pubspec.lock", module / "pubspec.lock")
     run("flutter", "pub", "get", cwd=module)
