@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'models.dart';
 
 bool get supportsLiveHost => false;
@@ -47,3 +49,6 @@ Future<List<Map<String,dynamic>>> resetStreamProfile(String profile) async => []
 
 Future<Map<String, num>> streamLaunchQuality(String profile) async =>
     throw UnsupportedError('Stream quality is unavailable');
+
+Stream<NativeOriginSession?> watchNativeOriginSession() => const Stream.empty();
+Future<bool> resumeNativeOriginSession(NativeOriginSession session) async => false;

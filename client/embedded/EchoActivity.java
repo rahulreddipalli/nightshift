@@ -11,12 +11,14 @@ import com.limelight.ShortcutTrampoline;
 import com.limelight.preferences.EchoSettingsBridge;
 import io.flutter.embedding.android.FlutterFragmentActivity;
 import io.flutter.embedding.engine.FlutterEngine;
+import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodChannel;
 
 /** Echo's Flutter library and the native Artemis activities live in one application. */
 public class EchoActivity extends FlutterFragmentActivity {
     private static final String CHANNEL = "nightshift/stream";
     private EchoHostBridge origins;
+    private EventChannel.EventSink playbackEvents;
     private boolean playerFullscreen;
     private EchoSettingsBridge settingsModel;
     public void invalidateSettingsModel() {
@@ -69,6 +71,7 @@ public class EchoActivity extends FlutterFragmentActivity {
         super.onPause();
     }
     @Override protected void onDestroy() {
+        EchoLaunch.removePlaybackListener(playbackEvents);
         EchoLaunch.dispose(this);
         if (origins != null) origins.close();
         super.onDestroy();
@@ -79,6 +82,18 @@ public class EchoActivity extends FlutterFragmentActivity {
         super.configureFlutterEngine(engine);
         origins = new EchoHostBridge(this);
         settingsModel = new EchoSettingsBridge(this);
+        new EventChannel(engine.getDartExecutor().getBinaryMessenger(), "nightshift/playback")
+            .setStreamHandler(new EventChannel.StreamHandler() {
+                @Override public void onListen(Object arguments, EventChannel.EventSink events) {
+                    playbackEvents = events;
+                    EchoLaunch.addPlaybackListener(events);
+                }
+
+                @Override public void onCancel(Object arguments) {
+                    EchoLaunch.removePlaybackListener(playbackEvents);
+                    playbackEvents = null;
+                }
+            });
         new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL)
             .setMethodCallHandler((call, result) -> {
                 try {
@@ -96,6 +111,10 @@ public class EchoActivity extends FlutterFragmentActivity {
                             startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
                                 "https://www.steamgriddb.com/profile/preferences/api")));
                             result.success(null);
+                            return;
+                        case "resumeActiveStream":
+                            result.success(EchoLaunch.resume(this, call.argument("hostUuid"),
+                                call.argument("appId"), call.argument("appUuid")));
                             return;
                         case "launch":
                             String host = call.argument("hostName");

@@ -170,7 +170,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 320));
-      await tester.tap(find.text('Resume'));
+      await tester.tap(find.byTooltip('Open Cyberpunk 2077 details'));
       await finishGamePageMotion(tester);
     }
 
@@ -202,10 +202,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.binding.handlePopRoute();
     await finishGamePageMotion(tester);
-    await tester.tap(find.text('Resume'));
+    final runningCard = find.byKey(const ValueKey('origin-bubble'));
+    expect(find.descendant(of: runningCard, matching: find.text('Running Cyberpunk 2077')), findsOneWidget);
+    expect(find.text('Resume'), findsOneWidget);
+    expect(find.descendant(of: runningCard, matching: find.text('Close game')), findsNothing);
+    final phoneBounds = tester.getRect(runningCard);
+    expect(phoneBounds, const Rect.fromLTWH(20, 818, 390, 72));
+    tester.view.physicalSize = const Size(1024, 700);
+    await tester.pump();
+    expect(tester.getRect(runningCard), const Rect.fromLTWH(544, 618, 460, 72));
+    tester.view.physicalSize = const Size(430, 900);
+    await tester.pump();
+    final portrait = find.byTooltip('Open Cyberpunk 2077 details');
+    await tester.tap(portrait);
     await finishGamePageMotion(tester);
     expect(tester.getRect(player), inline);
     expect(tester.widget<DemoScene>(scene).motion, same(motion));
+
+    await tester.binding.handlePopRoute();
+    await finishGamePageMotion(tester);
+    await tester.tap(find.text('Resume'));
+    await tester.pump();
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
+    expect(launchCover, findsNothing);
+    expect(tester.widget<DemoScene>(scene).motion, same(motion));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    expect(tester.getRect(player), inline);
 
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
@@ -214,7 +239,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
-    expect(immersive, [true, false, true, false]);
+    expect(immersive, [true, false, true, false, true, false]);
 
     await simulateInOrigin('Simulate close failure');
     await tester.tap(find.text('Close game'));
@@ -229,6 +254,14 @@ void main() {
     expect(scene, findsNothing);
     expect(tester.getRect(player), inline);
     expect(find.text('Launch'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await finishGamePageMotion(tester);
+    expect(find.textContaining('Running '), findsNothing);
+    expect(find.text('Resume'), findsNothing);
+    expect(tester.getRect(runningCard), phoneBounds);
+    tester.view.physicalSize = const Size(1024, 700);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(runningCard), const Rect.fromLTWH(664, 618, 340, 72));
   });
 
   testWidgets('Short store description scrolls with controls and leaves artwork full-size', (tester) async {
@@ -426,7 +459,9 @@ void main() {
     final scroll = tester.widget<CustomScrollView>(library).controller!.position;
     scroll.jumpTo(scroll.maxScrollExtent);
     await tester.pumpAndSettle();
-    expect(card.hitTestable(), findsNothing);
+    expect(card.hitTestable(), findsOneWidget);
+    expect(tester.getRect(origin), const Rect.fromLTWH(440, 518, 340, 72));
+    expect(tester.getRect(find.byType(GameCard).last).bottom, lessThanOrEqualTo(tester.getRect(origin).top));
     expect(find.byType(EchoBrand).hitTestable(), findsNothing);
     expect(tester.getTopLeft(find.byType(TextField)).dy, lessThan(searchPosition.dy));
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
@@ -606,6 +641,7 @@ void main() {
     final cardMaterial = find.ancestor(
       of: find.text('Demo Origin'), matching: find.byType(Material),
     ).first;
+    expect(tester.getRect(origin), const Rect.fromLTWH(20, 718, 390, 72));
     final collapsed = tester.widget<Material>(cardMaterial).shape! as RoundedRectangleBorder;
     expect(collapsed.borderRadius, BorderRadius.circular(22));
     expect(collapsed.side, BorderSide.none);

@@ -214,3 +214,15 @@ Future<Map<String, num>> streamLaunchQuality(String profile) async =>
     await _originChannel.invokeMapMethod<String, num>(
       'settingsLaunchQuality', {'profile': profile},
     ) ?? (throw StateError('Stream quality is unavailable'));
+
+Stream<NativeOriginSession?> watchNativeOriginSession() =>
+    const EventChannel('nightshift/playback').receiveBroadcastStream().map(
+      (event) => event == null ? null : NativeOriginSession.fromJson(event as Map),
+    );
+
+Future<bool> resumeNativeOriginSession(NativeOriginSession session) async =>
+    await _originChannel.invokeMethod<bool>('resumeActiveStream', {
+      'hostUuid': session.hostUuid,
+      'appId': session.appId,
+      'appUuid': session.appUuid,
+    }) ?? false;

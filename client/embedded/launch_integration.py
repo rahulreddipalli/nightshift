@@ -81,15 +81,18 @@ def patch_launch(artemis: Path) -> None:
 """ + source[annotation:]
     started = "public void connectionStarted() {"
     source = once(source, started, started +
+        '\n        com.nightshift.gaming.EchoLaunch.playbackStarted(this);'
         '\n        com.nightshift.gaming.EchoLaunch.report(this, "connected", null);')
     destroyed = "protected void onDestroy() {"
     source = once(source, destroyed, destroyed + """
+        com.nightshift.gaming.EchoLaunch.playbackEnded(this);
         if (echoArtwork != null) echoArtwork.dispose();
         if (!isChangingConfigurations())
             com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
 """)
     terminated = "public void connectionTerminated(final int errorCode) {"
     source = once(source, terminated, terminated + """
+        com.nightshift.gaming.EchoLaunch.playbackEnded(this);
         if (errorCode == MoonBridge.ML_ERROR_GRACEFUL_TERMINATION)
             com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
         else

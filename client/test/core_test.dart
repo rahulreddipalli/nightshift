@@ -44,4 +44,15 @@ void main() {
     expect(g.nativeId, 1);
     expect(g.hdr, true);
   });
+  test('Native playback matches host app identities rather than Steam IDs', () {
+    final session = NativeOriginSession.fromJson({
+      'hostUuid': 'pc', 'appId': 42, 'appUuid': 'app-uuid',
+    });
+    expect(session.hostUuid, 'pc');
+    expect(session.matches(const Game('game', 'Game', 'app-uuid', null)), isTrue);
+    expect(session.matches(const Game('legacy', 'Legacy', null, null, nativeId: 42)), isTrue);
+    expect(session.matches(const Game('other', 'Other', 'other-uuid', null, nativeId: 42)), isFalse);
+    expect(session.matches(const Game('steam', 'Steam', null, null, steamAppId: 42)), isFalse);
+  });
+
 }

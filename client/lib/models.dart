@@ -133,3 +133,28 @@ class OriginSnapshot {
   }
   return (host: uri.host, port: uri.hasPort ? uri.port : 47989);
 }
+
+/// Identity reported by the embedded player while its streaming session is live.
+class NativeOriginSession {
+  const NativeOriginSession(this.hostUuid, this.appId, this.appUuid);
+
+  factory NativeOriginSession.fromJson(Map<Object?, Object?> json) =>
+      NativeOriginSession(
+        json['hostUuid'] as String,
+        json['appId'] as int,
+        json['appUuid'] as String?,
+      );
+
+  final String hostUuid;
+  final int appId;
+  final String? appUuid;
+
+  bool matches(Game game) {
+    final uuid = appUuid;
+    final gameUuid = game.uuid;
+    if (uuid != null && uuid.isNotEmpty && gameUuid != null && gameUuid.isNotEmpty) {
+      return uuid == gameUuid;
+    }
+    return appId > 0 && appId == game.nativeId;
+  }
+}

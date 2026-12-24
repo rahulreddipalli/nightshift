@@ -108,8 +108,6 @@ class _EchoScreenState extends State<EchoScreen>
   final desktopViewportKey = GlobalKey();
   final androidViewportKey = GlobalKey();
   final settingsButtonKey = GlobalKey();
-  final originCardKey = GlobalKey();
-  Rect? originAnchor;
   final headerCoverKey = GlobalKey();
   final libraryCoverKeys = <String, GlobalKey>{};
   late final gamePageAnimation = AnimationController(vsync: this, value: 1);
@@ -124,6 +122,8 @@ class _EchoScreenState extends State<EchoScreen>
   bool busy = false, loaded = false, demo = true, cancelled = false;
   int generation = 0, launchStep = 0;
   Game? demoSession;
+  NativeOriginSession? nativeOriginSession;
+  StreamSubscription<NativeOriginSession?>? nativeOriginSessionSubscription;
   StreamFormat? demoSessionFormat;
   bool demoFullscreen = false;
   Rect? cinematicSource;
@@ -214,6 +214,7 @@ class _EchoScreenState extends State<EchoScreen>
       node.dispose();
     }
     discoveryTimer?.cancel();
+    unawaited(nativeOriginSessionSubscription?.cancel());
     if (embeddedStreaming) unawaited(stopOriginDiscovery().catchError((Object _) {}));
     generation++;
     super.dispose();
@@ -333,6 +334,13 @@ class _EchoScreenState extends State<EchoScreen>
         recent.addAll(preferences['recent'] ?? <String>[]);
         libraryRecent = List.of(recent);
       });
+      if (embedded) {
+        nativeOriginSessionSubscription = watchNativeOriginSession().listen((session) {
+          if (mounted) setState(() => nativeOriginSession = session);
+        }, onError: (Object _) {
+          if (mounted) setState(() => nativeOriginSession = null);
+        });
+      }
       if (embeddedStreaming && page == EchoPage.origin && !demo) unawaited(beginDiscovery());
       if (!demo) await sync();
     } catch (_) {
@@ -359,10 +367,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
   void navigate(EchoPage next) {
     if (busy && launching != null) return;
-    if (androidLayout && next == EchoPage.origin) {
-      originAnchor = artworkBounds(originCardKey, androidViewportKey);
-      FocusManager.instance.primaryFocus?.unfocus();
-    }
+    if (androidLayout && next == EchoPage.origin) FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       if (androidLayout && next == EchoPage.library && page != EchoPage.library) {
         libraryRecent = List.of(recent);
@@ -615,6 +620,10 @@ class _EchoScreenState extends State<EchoScreen>
 
   Future<void> play(Game game) async {
     if (busy || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured)))) return;
+    if (!demo && runningOriginGame?.id == game.id) {
+      await resumeOriginGame(game);
+      return;
+    }
     final active = demoSession;
     if (active != null) {
       if (game.id == active.id) {
@@ -893,13 +902,17 @@ class _EchoScreenState extends State<EchoScreen>
     gamePageAnimation.animateBack(0, duration: duration * gamePageAnimation.value).then((_) => finish());
   }
 
-  Future<void> detail(Game game) async {
+  Future<void> detail(Game game, {bool resume = false}) async {
     unawaited(catalog.loadGame(game));
     if (androidLayout) {
-      if (busy || detailGameId == game.id) return;
+      if (busy) return;
+      if (detailGameId == game.id) {
+        if (resume) await resumeOriginGame(game);
+        return;
+      }
       FocusManager.instance.primaryFocus?.unfocus();
       returnFocus = gameCardFocus(game.id);
-      final duration = androidExpandDuration(context);
+      final duration = resume ? Duration.zero : androidExpandDuration(context);
       gamePageAnimation.value = duration == Duration.zero ? 1 : 0;
       setState(() {
         detailGameId = game.id;
@@ -907,7 +920,9 @@ class _EchoScreenState extends State<EchoScreen>
         gamePageSource = duration == Duration.zero ? null : libraryCoverBounds(game.id);
         gamePageDestination = null;
       });
-      if (duration != Duration.zero) {
+      if (resume) {
+        await resumeOriginGame(game);
+      } else if (duration != Duration.zero) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || detailGameId != game.id) return;
           setState(() {
@@ -1112,15 +1127,23 @@ class _EchoScreenState extends State<EchoScreen>
               child: loaded
                   ? LibraryRefresh(
                       onRefresh: canRefreshLibrary && !covered ? refreshLibrary : null,
-                      child: libraryBody(false, wide: window.roomy),
+                      child: libraryBody(false, wide: window.roomy,
+                        floatingOriginPadding: region == window.primary ? originCardHeight + originCardBottom : 0),
                     )
                   : const Center(child: CircularProgressIndicator()),
             ))),
           ),
-          if (loaded && launching == null && selected == null)
+          if (loaded)
             Positioned.fill(
               key: const ValueKey('origin-pane'),
-              child: originOverlay(originExpanded, region),
+              child: Offstage(
+                offstage: launching != null || selected != null,
+                child: ExcludeFocus(
+                  excluding: launching != null || selected != null,
+                  child: originOverlay(originExpanded, region,
+                    compact: window.viewport.width >= 600),
+                ),
+              ),
             ),
           if (showLaunchOverlay) Positioned.fromRect(
             rect: region,
@@ -1319,19 +1342,33 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
+  static const originCardBottom = 10.0;
   double get originCardHeight => 72.0 + 28.0 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2);
 
-  Widget originOverlay(bool expanded, Rect pane) =>
+  Widget originOverlay(bool expanded, Rect pane, {required bool compact}) {
+    final active = runningOriginGame;
+    final duration = androidExpandDuration(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: active == null ? 0 : 1),
+      duration: duration,
+      curve: androidExpandCurve,
+      builder: (context, activity, _) {
+        final available = (pane.width - 40).clamp(0.0, pane.width);
+        final width = compact ? (340 + 120 * activity).clamp(0.0, available).toDouble() : available;
+        final collapsed = Rect.fromLTWH(pane.right - 20 - width,
+          pane.bottom - originCardBottom - originCardHeight, width, originCardHeight);
+        return originBubble(expanded, pane, collapsed, active);
+      },
+    );
+  }
+
+  Widget originBubble(bool expanded, Rect pane, Rect collapsed, Game? active) =>
     TweenAnimationBuilder<double>(
       tween: Tween(end: expanded ? 1 : 0),
       duration: androidExpandDuration(context),
       curve: androidExpandCurve,
       builder: (context, progress, _) {
-        if (progress == 0 && !expanded) return const SizedBox.shrink();
         final target = androidBubbleBounds(pane);
-        final collapsed = originAnchor ?? Rect.fromLTWH(
-          target.left, target.top, target.width, originCardHeight,
-        );
         final bounds = Rect.lerp(collapsed, target, progress)!;
         return Stack(children: [
           if (expanded || progress > 0) Positioned.fill(child: IgnorePointer(
@@ -1352,11 +1389,11 @@ class _EchoScreenState extends State<EchoScreen>
               ),
               clipBehavior: Clip.antiAlias,
               child: Stack(fit: StackFit.expand, children: [
-                if (progress < .5) ExcludeSemantics(excluding: true, child: IgnorePointer(
+                if (progress < .5) ExcludeSemantics(excluding: expanded, child: IgnorePointer(
                   ignoring: expanded,
                   child: Opacity(opacity: 1 - 2 * progress,
                     child: Align(alignment: Alignment.topCenter,
-                      child: SizedBox(height: originCardHeight, child: originStatusCard())))),
+                      child: SizedBox(height: originCardHeight, child: originStatusCard(active, collapsed.width))))),
                 ),
                 if (progress >= .5) IgnorePointer(
                   ignoring: !expanded,
@@ -1380,7 +1417,7 @@ class _EchoScreenState extends State<EchoScreen>
       },
     );
 
-  Widget originStatusCard() {
+  Widget originStatusCard(Game? active, double width) {
     String? hostName;
     for (final host in origins.hosts) {
       if (host.uuid == selectedOrigin) {
@@ -1389,15 +1426,60 @@ class _EchoScreenState extends State<EchoScreen>
       }
     }
     final hasOrigin = demo || selectedOrigin != null || settings.configured;
-    final connected = hasOrigin && status == 'Online';
+    final connected = active != null && !demo || (hasOrigin && status == 'Online');
     final name = demo
         ? 'Demo Origin'
         : library?.hostName ?? hostName ?? (hasOrigin ? 'Origin' : 'No Origin selected');
     return ListTile(
       leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? green : secondaryText),
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(hasOrigin ? status : 'Find or pair a PC', maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: const Icon(Icons.chevron_right),
+      subtitle: Text(active == null
+          ? (hasOrigin ? status : 'Find or pair a PC')
+          : 'Running ${catalog.titleFor(active)}',
+        maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: AnimatedSwitcher(
+        duration: androidExpandDuration(context),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SizeTransition(sizeFactor: animation, axis: Axis.horizontal, child: child),
+        ),
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.centerRight,
+          children: [
+            for (final child in previous) IgnorePointer(child: ExcludeSemantics(child: child)),
+            if (current != null) current,
+          ],
+        ),
+        child: active == null
+            ? const Icon(Icons.chevron_right, key: ValueKey('origin-idle-arrow'))
+            : Row(
+                key: ValueKey(active.id),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Tooltip(
+                    message: 'Open ${catalog.titleFor(active)} details',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => detail(active),
+                      child: SizedBox(width: 40, height: 48,
+                        child: Center(child: SizedBox(width: 32, height: 48, child: GameCover(game: active)))),
+                    ),
+                  ),
+                  if (width < 310 || MediaQuery.textScalerOf(context).scale(1) > 1.4)
+                    IconButton(
+                      tooltip: 'Resume',
+                      onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: const Text('Resume'),
+                    ),
+                ],
+              ),
+      ),
       onTap: () => navigate(EchoPage.origin),
     );
   }
@@ -1408,7 +1490,7 @@ class _EchoScreenState extends State<EchoScreen>
     textInputAction: TextInputAction.search,
   );
 
-  Widget libraryBody(bool desktop, {bool wide = false}) {
+  Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0}) {
     final filtered = filteredGames();
     return CustomScrollView(
       controller: androidLayout ? libraryScroll : null,
@@ -1431,26 +1513,6 @@ class _EchoScreenState extends State<EchoScreen>
             child: androidLibrarySearch(),
           ),
         ),
-        SliverToBoxAdapter(child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: wide ? 360 : double.infinity),
-              child: SizedBox(
-                width: double.infinity,
-                height: originCardHeight,
-                child: Material(
-                  key: originCardKey,
-                  color: surface,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius)),
-                  clipBehavior: Clip.antiAlias,
-                  child: originStatusCard(),
-                ),
-              ),
-            ),
-          ),
-        )),
         if (error != null) SliverToBoxAdapter(child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
@@ -1463,8 +1525,6 @@ class _EchoScreenState extends State<EchoScreen>
             }), icon: const Icon(Icons.close)),
           ]),
         )),
-        if (demoSession != null && detailGameId == null)
-          SliverToBoxAdapter(child: demoResumeBar(demoSession!)),
       ],
       if (!androidLayout && !desktop) SliverToBoxAdapter(child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 19), child: searchField(),
@@ -1553,6 +1613,8 @@ class _EchoScreenState extends State<EchoScreen>
           );
         }),
       ),
+      if (floatingOriginPadding > 0)
+        SliverToBoxAdapter(child: SizedBox(height: floatingOriginPadding)),
     ]);
   }
 
@@ -1872,20 +1934,30 @@ class _EchoScreenState extends State<EchoScreen>
     ]);
   }
 
-  Widget demoResumeBar(Game game) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-    child: Material(
-      color: surface,
-      borderRadius: BorderRadius.circular(12),
-      child: ListTile(
-        dense: true,
-        title: Text(catalog.titleFor(game), maxLines: 1, overflow: TextOverflow.ellipsis),
-        leading: const Icon(Icons.play_circle_outline),
-        trailing: const Text('Resume'),
-        onTap: busy ? null : () => detail(game),
-      ),
-    ),
-  );
+  Game? get runningOriginGame {
+    if (demo) return demoSession;
+    final session = nativeOriginSession;
+    if (session == null || session.hostUuid != selectedOrigin ||
+        library?.hostUuid != session.hostUuid) return null;
+    return games.where(session.matches).firstOrNull;
+  }
+
+  Future<void> resumeOriginGame(Game game) async {
+    if (runningOriginGame?.id != game.id) return;
+    if (demo) {
+      openInlineFullscreen();
+      return;
+    }
+    final session = nativeOriginSession!;
+    try {
+      if (await resumeNativeOriginSession(session)) return;
+    } on PlatformException {
+      // The player may have exited while this card was visible.
+    }
+    if (mounted && detailGameId == game.id) setState(() {
+      showLaunchError(game, 'The streaming session is no longer available.');
+    });
+  }
 
   Future<void> animateInitialLaunch(_InitialLaunchPhase phase, Duration duration) async {
     initialLaunchAnimation.value = 0;

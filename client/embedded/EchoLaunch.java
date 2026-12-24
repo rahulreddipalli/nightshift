@@ -1,6 +1,8 @@
 package com.nightshift.gaming;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -19,7 +21,14 @@ import java.io.File;
 import java.io.IOException;
 import android.os.Handler;
 import android.os.Looper;
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import com.limelight.Game;
+import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodChannel;
 
 /** Reports one startup outcome from the native activities to the Flutter launcher. */
@@ -32,6 +41,80 @@ public final class EchoLaunch {
     private static String pendingId;
     private static MethodChannel.Result pending;
     private static Activity owner;
+
+    private static final Set<EventChannel.EventSink> PLAYBACK_LISTENERS = new HashSet<>();
+    private static WeakReference<Activity> player = new WeakReference<>(null);
+
+    private static Map<String, Object> playbackState() {
+        Activity active = player.get();
+        if (active == null || active.isFinishing() || active.isDestroyed()) return null;
+        Intent session = active.getIntent();
+        String host = session.getStringExtra(Game.EXTRA_PC_UUID);
+        int id = session.getIntExtra(Game.EXTRA_APP_ID, 0);
+        String uuid = session.getStringExtra(Game.EXTRA_APP_UUID);
+        if (host == null || (id <= 0 && (uuid == null || uuid.isEmpty()))) return null;
+        Map<String, Object> result = new HashMap<>();
+        result.put("hostUuid", host);
+        result.put("appId", id);
+        result.put("appUuid", uuid);
+        return result;
+    }
+
+    static void addPlaybackListener(EventChannel.EventSink listener) {
+        PLAYBACK_LISTENERS.add(listener);
+        listener.success(playbackState());
+    }
+
+    static void removePlaybackListener(EventChannel.EventSink listener) {
+        PLAYBACK_LISTENERS.remove(listener);
+    }
+
+    private static void publishPlaybackState() {
+        Map<String, Object> state = playbackState();
+        for (EventChannel.EventSink listener : PLAYBACK_LISTENERS) listener.success(state);
+    }
+
+    public static void playbackStarted(Activity activity) {
+        if (!isManaged(activity)) return;
+        MAIN.post(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            player = new WeakReference<>(activity);
+            publishPlaybackState();
+        });
+    }
+
+    public static void playbackEnded(Activity activity) {
+        MAIN.post(() -> {
+            if (player.get() == activity) {
+                player.clear();
+                publishPlaybackState();
+            }
+        });
+    }
+
+    static boolean resume(Activity caller, String host, Integer id, String uuid) {
+        Activity active = player.get();
+        Map<String, Object> session = playbackState();
+        if (active == null || session == null || host == null || !host.equals(session.get("hostUuid")))
+            return false;
+        String activeUuid = (String) session.get("appUuid");
+        boolean sameGame = uuid != null && !uuid.isEmpty() && activeUuid != null &&
+            !activeUuid.isEmpty() ? uuid.equals(activeUuid) : id != null && id > 0 &&
+            id.equals(session.get("appId"));
+        if (!sameGame) return false;
+
+        // Bring forward the task already holding this player. Never dispatch another launch.
+        ActivityManager manager = (ActivityManager) caller.getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager == null) return false;
+        for (ActivityManager.AppTask task : manager.getAppTasks()) {
+            ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+            if ((Build.VERSION.SDK_INT >= 29 ? info.taskId : info.id) == active.getTaskId() && active.getComponentName().equals(info.topActivity)) {
+                task.moveToFront();
+                return true;
+            }
+        }
+        return false;
+    }
 
     private EchoLaunch() {}
 
