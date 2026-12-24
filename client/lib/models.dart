@@ -5,12 +5,12 @@ import 'package:crypto/crypto.dart';
 class Game {
   final String id, name;
   final String? uuid, cover;
-  final int? nativeId;
+  final int? nativeId, steamAppId;
   final bool hdr;
-  const Game(this.id, this.name, this.uuid, this.cover, {this.nativeId, this.hdr = false});
+  const Game(this.id, this.name, this.uuid, this.cover, {this.nativeId, this.steamAppId, this.hdr = false});
   factory Game.fromJson(Map<String, dynamic> j) =>
       Game(j['id'] as String, j['name'] as String, j['app_uuid'] as String?,
-          j['cover'] as String?, nativeId: j['app_id'] as int?, hdr: j['hdr'] == true);
+          j['cover'] as String?, nativeId: j['app_id'] as int?, steamAppId: (j['steam_app_id'] as num?)?.toInt(), hdr: j['hdr'] == true);
   Uint8List? get art {
     try {
       return cover == null ? null : base64Decode(cover!);

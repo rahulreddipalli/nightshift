@@ -7,6 +7,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  http: ^1.2.2
+  html: ^0.15.5
   crypto: ^3.0.6
   shared_preferences: ^2.5.3
   path_provider: ^2.1.5
@@ -16,5 +18,3 @@ dev_dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
-  assets:
-    - assets/demo.webp

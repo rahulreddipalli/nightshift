@@ -51,11 +51,30 @@ def patch_launch(artemis: Path) -> None:
 
     game = java / "Game.java"
     source = game.read_text()
+    source = once(source, "        setContentView(R.layout.activity_game);",
+        """        setContentView(R.layout.activity_game);
+        echoArtwork = com.nightshift.gaming.EchoLaunch.PlaybackArtwork.show(this);""")
+    source = once(source, "// --- Force tight thresholds (prefConfig.forceTightThresholds) ---",
+        """        if (echoArtwork != null) decoderRenderer.setEchoFirstFrameListener(echoArtwork::firstFrame);
+
+// --- Force tight thresholds (prefConfig.forceTightThresholds) ---""")
+    anchor = "    public void onBackPressed() {"
+    index = source.index(anchor)
+    annotation = source.rfind("    @Override", 0, index)
+    source = source[:annotation] + """    private com.nightshift.gaming.EchoLaunch.PlaybackArtwork echoArtwork;
+
+    @Override public void finish() {
+        if (echoArtwork == null || !echoArtwork.beforeFinish(() -> super.finish()))
+            super.finish();
+    }
+
+""" + source[annotation:]
     started = "public void connectionStarted() {"
     source = once(source, started, started +
         '\n        com.nightshift.gaming.EchoLaunch.report(this, "connected", null);')
     destroyed = "protected void onDestroy() {"
     source = once(source, destroyed, destroyed + """
+        if (echoArtwork != null) echoArtwork.dispose();
         if (!isChangingConfigurations())
             com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
 """)
@@ -73,3 +92,35 @@ def patch_launch(artemis: Path) -> None:
         '        com.nightshift.gaming.EchoLaunch.report(this, "failed", "Could not start the stream.");\n'
     ) + source[terminal:]
     game.write_text(source)
+
+    renderer = java / "binding/video/MediaCodecDecoderRenderer.java"
+    source = renderer.read_text()
+    anchor = "    public void setRenderTarget(Surface renderTarget) {"
+    source = once(source, anchor, """    private volatile Runnable echoFirstFrameListener;
+
+    public void setEchoFirstFrameListener(Runnable listener) {
+        echoFirstFrameListener = listener;
+    }
+
+""" + anchor)
+    source = once(source,
+        "if (USE_FRAME_RENDER_TIME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {",
+        "if ((USE_FRAME_RENDER_TIME || echoFirstFrameListener != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {")
+    anchor = "public void onFrameRendered(MediaCodec mediaCodec, long presentationTimeUs, long renderTimeNanos) {"
+    source = once(source, anchor, anchor + """
+                    Runnable callback = echoFirstFrameListener;
+                    if (callback != null && mediaCodec == videoDecoder) {
+                        echoFirstFrameListener = null;
+                        if (!USE_FRAME_RENDER_TIME) mediaCodec.setOnFrameRenderedListener(null, null);
+                        callback.run();
+                    }""")
+    anchor = """            }, null);
+        }
+
+        return 0;"""
+    source = once(source, anchor,
+        """            }, new android.os.Handler(android.os.Looper.getMainLooper()));
+        }
+
+        return 0;""")
+    renderer.write_text(source)

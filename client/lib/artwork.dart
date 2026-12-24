@@ -1,8 +1,17 @@
-import 'dart:ui' as ui;
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+
+import 'catalog_cache.dart';
+import 'game_catalog.dart';
 import 'models.dart';
-import 'demo.dart';
+
+class CatalogScope extends InheritedNotifier<GameCatalog> {
+  const CatalogScope(
+      {super.key, required super.notifier, required super.child});
+
+  static GameCatalog? watch(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CatalogScope>()?.notifier;
+}
 
 class GameCover extends StatelessWidget {
   const GameCover({super.key, required this.game});
@@ -11,86 +20,113 @@ class GameCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(8),
-    child: GameArtwork(game: game),
-  );
+        borderRadius: BorderRadius.circular(8),
+        child: GameArtwork(game: game, asset: GameAsset.portrait),
+      );
 }
 
-class GameArtwork extends StatelessWidget {
-  final Game game;
-  final BoxFit fit;
-  const GameArtwork({super.key, required this.game, this.fit = BoxFit.cover});
-  static Future<ui.Image?>? _atlas;
-  static ui.Image? _decodedAtlas;
-  static bool get hasDecodedAtlas => _decodedAtlas != null;
-  static Future<ui.Image?> loadAtlas() => _atlas ??= _decodeAtlas();
+class GameArtwork extends StatefulWidget {
+  const GameArtwork({
+    super.key,
+    required this.game,
+    this.asset = GameAsset.landscape,
+    this.fit = BoxFit.cover,
+    this.screenshot,
+  });
 
-  static Future<ui.Image?> _decodeAtlas() async {
-    try {
-      final data = await rootBundle.load('assets/demo.webp');
-      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      return _decodedAtlas = frame.image;
-    } catch (_) {
-      return null;
+  final Game game;
+  final GameAsset asset;
+  final BoxFit fit;
+  final String? screenshot;
+
+  @override
+  State<GameArtwork> createState() => _GameArtworkState();
+}
+
+class _GameArtworkState extends State<GameArtwork> {
+  GameCatalog? _catalog;
+  int? _version;
+  Future<CatalogEntry?>? _art;
+  ImageProvider? _hostArt;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final catalog = CatalogScope.watch(context);
+    if (_catalog == catalog && _version == catalog?.artworkVersion) return;
+    _catalog = catalog;
+    _version = catalog?.artworkVersion;
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant GameArtwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.game.id != widget.game.id ||
+        oldWidget.game.steamAppId != widget.game.steamAppId ||
+        oldWidget.game.cover != widget.game.cover ||
+        oldWidget.asset != widget.asset ||
+        oldWidget.screenshot != widget.screenshot) {
+      _hostArt = null;
+      _load();
     }
   }
+
+  void _load() {
+    final catalog = _catalog;
+    if (catalog == null) return;
+    if (catalog.metadataFor(widget.game) == null)
+      unawaited(catalog.loadGame(widget.game));
+    _art = catalog.artwork(widget.game, widget.asset,
+        screenshot: widget.screenshot);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final demo = demoTitle(game);
-    final data = game.art;
-    if (data != null) {
-      return Image.memory(data, fit: fit, alignment: Alignment.center,
-          gaplessPlayback: true, errorBuilder: (_, error, stack) => fallback(game));
-    }
-    if (demo != null) {
-      final atlas = _decodedAtlas;
-      if (atlas != null) {
-        return CustomPaint(painter: _AtlasPainter(atlas, demo.art, fit), size: Size.infinite);
-      }
-      return FutureBuilder<ui.Image?>(
-        future: loadAtlas(),
-        builder: (context, snapshot) {
-          if (snapshot.data == null) return fallback(game);
-          return CustomPaint(painter: _AtlasPainter(snapshot.data!, demo.art, fit), size: Size.infinite);
-        },
-      );
-    }
-    return fallback(game);
-  }
-  Widget fallback(Game game) {
-    final index = demoTitle(game)?.art ?? game.name.hashCode.abs() % 6;
-    final colors = [
-      [const Color(0xff242c6a), const Color(0xff652d72)],
-      [const Color(0xff2a211c), const Color(0xff9f6c36)],
-      [const Color(0xff142b3a), const Color(0xff286f7d)],
-      [const Color(0xff211b25), const Color(0xff8e4230)],
-      [const Color(0xff14363a), const Color(0xff4d6e6e)],
-      [const Color(0xff30294c), const Color(0xffb07585)],
-    ][index];
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: colors, begin: Alignment.bottomLeft, end: Alignment.topRight),
-      ),
-      child: const Center(child: Icon(Icons.sports_esports_outlined, size: 40, color: Colors.white24)),
+    final decodeWidth = switch (widget.asset) {
+      GameAsset.portrait => 480,
+      GameAsset.icon => 128,
+      GameAsset.screenshot => 960,
+      _ => 1280,
+    };
+    return FutureBuilder<CatalogEntry?>(
+      future: _art,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data?.bytes;
+        final hostEligible = widget.asset == GameAsset.portrait ||
+            widget.asset == GameAsset.landscape;
+        if (_hostArt == null && hostEligible) {
+          final hostBytes = widget.game.art;
+          if (hostBytes != null) _hostArt = MemoryImage(hostBytes);
+        }
+        final image = bytes == null ? _hostArt : MemoryImage(bytes);
+        if (image == null) return const _ArtworkPlaceholder();
+        return Image(
+          image: ResizeImage(image, width: decodeWidth, allowUpscaling: false),
+          fit: widget.fit,
+          gaplessPlayback: true,
+          errorBuilder: (_, error, stack) => const _ArtworkPlaceholder(),
+        );
+      },
     );
   }
 }
-class _AtlasPainter extends CustomPainter {
-  final ui.Image image;
-  final int index;
-  final BoxFit fit;
-  _AtlasPainter(this.image, this.index, this.fit);
+
+class _ArtworkPlaceholder extends StatelessWidget {
+  const _ArtworkPlaceholder();
+
   @override
-  void paint(Canvas canvas, Size size) {
-    final w = image.width / 3.0, h = image.height / 2.0;
-    final tile = Rect.fromLTWH((index % 3) * w, (index ~/ 3) * h, w, h);
-    final fitted = applyBoxFit(fit, tile.size, size);
-    final centered = Alignment.center.inscribe(fitted.source, tile);
-    final target = Alignment.center.inscribe(fitted.destination, Offset.zero & size);
-    canvas.drawImageRect(image, centered, target, Paint()..filterQuality = FilterQuality.medium);
-  }
-  @override
-  bool shouldRepaint(_AtlasPainter oldDelegate) => oldDelegate.image != image || oldDelegate.index != index || oldDelegate.fit != fit;
+  Widget build(BuildContext context) => const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xff242d47), Color(0xff111725)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Center(
+          child: Icon(Icons.graphic_eq_rounded,
+              color: Color(0x777f98e6), size: 34),
+        ),
+      );
 }

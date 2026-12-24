@@ -90,8 +90,12 @@ class AndroidSettingsPanel extends StatelessWidget {
     return SafeArea(
       child: LayoutBuilder(builder: (context, limits) {
         final window = AndroidWindow(limits.biggest, media);
-        final panel = androidBubbleBounds(window.trailing,
-            maxWidth: window.fullScreenSettings ? double.infinity : 480);
+        final fullPage =
+            limits.maxWidth < 600 && limits.maxHeight > limits.maxWidth;
+        final panel = fullPage
+            ? window.viewport
+            : androidBubbleBounds(window.trailing,
+                maxWidth: window.fullScreenSettings ? double.infinity : 480);
         return Stack(children: [
           Positioned.fill(
               child: GestureDetector(
@@ -112,7 +116,9 @@ class AndroidSettingsPanel extends StatelessWidget {
                 rect: Rect.lerp(source, panel, progress)!,
                 child: ClipRRect(
                   key: const ValueKey('android-settings-panel'),
-                  borderRadius: BorderRadius.circular(androidBubbleRadius),
+                  borderRadius: BorderRadius.circular(fullPage
+                      ? androidBubbleRadius * (1 - progress)
+                      : androidBubbleRadius),
                   child: ColoredBox(
                     color: Theme.of(context).colorScheme.surface,
                     child: OverflowBox(

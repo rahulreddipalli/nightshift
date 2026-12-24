@@ -5,7 +5,7 @@ import 'package:flutter/rendering.dart';
 
 import 'android_layout.dart';
 import 'artwork.dart';
-import 'demo.dart';
+import 'game_catalog.dart';
 import 'models.dart';
 
 class DemoScene extends StatelessWidget {
@@ -16,12 +16,12 @@ class DemoScene extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final art = demoTitle(game)?.art ?? 0;
+    final art = (game.steamAppId ?? 0) % _Atmosphere.colors.length;
     return RepaintBoundary(
       child: ClipRect(
         child: AnimatedBuilder(
           animation: motion,
-          child: GameArtwork(game: game),
+          child: GameArtwork(game: game, asset: GameAsset.landscape),
           builder: (context, artwork) {
             final progress = motion.value;
             final angle = progress * 2 * math.pi;
@@ -103,6 +103,7 @@ class InlineGamePlayer extends StatelessWidget {
     required this.aspectRatio,
     required this.fullscreen,
     required this.video,
+    this.artwork,
     required this.details,
     this.description,
     this.onExpand,
@@ -112,6 +113,7 @@ class InlineGamePlayer extends StatelessWidget {
   final double aspectRatio;
   final bool fullscreen;
   final Widget? video;
+  final Widget? artwork;
   final Widget details;
   final Widget? description;
   final VoidCallback? onExpand;
@@ -127,7 +129,7 @@ class InlineGamePlayer extends StatelessWidget {
       curve: Curves.easeInOutCubic,
       builder: (context, expansion, _) => ClipRect(
         child: _GamePageLayout(
-          aspectRatio: aspectRatio,
+          aspectRatio: artwork == null ? aspectRatio : 16 / 9,
           expansion: expansion,
           children: [
             ExcludeSemantics(
@@ -151,17 +153,10 @@ class InlineGamePlayer extends StatelessWidget {
                   behavior: HitTestBehavior.opaque,
                   child: ColoredBox(
                     color: Colors.black,
-                    child: AnimatedSwitcher(
-                      duration: duration,
-                      reverseDuration: Duration.zero,
-                      child: video == null
-                          ? const SizedBox.expand(
-                              key: ValueKey('blank-game-preview'))
-                          : Center(
-                              key: const ValueKey('live-game-preview'),
-                              child: AspectRatio(
-                                  aspectRatio: aspectRatio, child: video),
-                            ),
+                    child: _PlayerLayers(
+                      artwork: artwork,
+                      video: video,
+                      aspectRatio: aspectRatio,
                     ),
                   ),
                 ),
@@ -171,6 +166,58 @@ class InlineGamePlayer extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _PlayerLayers extends StatefulWidget {
+  const _PlayerLayers(
+      {required this.artwork, required this.video, required this.aspectRatio});
+
+  final Widget? artwork;
+  final Widget? video;
+  final double aspectRatio;
+
+  @override
+  State<_PlayerLayers> createState() => _PlayerLayersState();
+}
+
+class _PlayerLayersState extends State<_PlayerLayers> {
+  Widget? _lastVideo;
+
+  @override
+  void didUpdateWidget(covariant _PlayerLayers oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.video == null && widget.artwork != null) {
+      _lastVideo = oldWidget.video ?? _lastVideo;
+    } else {
+      _lastVideo = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final video = widget.video ?? (reducedMotion ? null : _lastVideo);
+    return Stack(fit: StackFit.expand, children: [
+      if (video != null)
+        Center(
+            child: AspectRatio(aspectRatio: widget.aspectRatio, child: video)),
+      if (widget.artwork != null)
+        IgnorePointer(
+          child: AnimatedOpacity(
+            opacity: widget.video == null ? 1 : 0,
+            duration: reducedMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 500),
+            curve: Curves.easeInOut,
+            onEnd: () {
+              if (widget.video == null && _lastVideo != null)
+                setState(() => _lastVideo = null);
+            },
+            child: widget.artwork,
+          ),
+        ),
+    ]);
   }
 }
 

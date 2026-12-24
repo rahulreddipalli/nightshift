@@ -76,6 +76,11 @@ public class EchoActivity extends FlutterFragmentActivity {
                             applyPlayerFullscreen();
                             result.success(null);
                             return;
+                        case "openArtworkKeyPage":
+                            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                                "https://www.steamgriddb.com/profile/preferences/api")));
+                            result.success(null);
+                            return;
                         case "launch":
                             String host = call.argument("hostName");
                             String hostUuid = call.argument("hostUuid");
@@ -89,6 +94,8 @@ public class EchoActivity extends FlutterFragmentActivity {
                             Intent intent = new Intent(this, ShortcutTrampoline.class);
                             intent.putExtra("Name", host);
                             intent.putExtra("AppName", game);
+                            EchoLaunch.attachArtwork(this, intent, call.argument("artworkPath"),
+                                Boolean.TRUE.equals(call.argument("reduceMotion")));
                             if (hostUuid != null && !hostUuid.trim().isEmpty())
                                 intent.putExtra("UUID", hostUuid);
                             if (gameUuid != null && !gameUuid.trim().isEmpty())

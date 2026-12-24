@@ -11,6 +11,8 @@ import 'demo_session.dart';
 import 'core.dart';
 import 'demo.dart';
 import 'artwork.dart';
+import 'game_catalog.dart';
+import 'artwork_settings.dart';
 import 'settings_view.dart';
 
 void main() => runApp(const EchoApp());
@@ -23,7 +25,8 @@ const secondaryText = Color(0xffa0a8bd);
 const green = Color(0xff98e7bd);
 
 class EchoApp extends StatelessWidget {
-  const EchoApp({super.key});
+  const EchoApp({super.key, this.catalog});
+  final GameCatalog? catalog;
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Nightshift Echo',
@@ -61,7 +64,7 @@ class EchoApp extends StatelessWidget {
       },
       child: child!,
     ),
-    home: const EchoScreen(),
+    home: EchoScreen(catalog: catalog),
   );
 }
 
@@ -69,13 +72,16 @@ enum EchoPage { library, favorites, origin, settings }
 enum SortMode { alphabetical, recent }
 
 class EchoScreen extends StatefulWidget {
-  const EchoScreen({super.key});
+  const EchoScreen({super.key, this.catalog});
+  final GameCatalog? catalog;
   @override
   State<EchoScreen> createState() => _EchoScreenState();
 }
 class _EchoScreenState extends State<EchoScreen>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   final storage = Storage();
+  late final GameCatalog catalog = widget.catalog ?? GameCatalog();
+  bool _catalogStarted = false;
   final search = TextEditingController();
   HostSettings settings = const HostSettings();
   Library? library;
@@ -131,11 +137,16 @@ class _EchoScreenState extends State<EchoScreen>
   Timer? discoveryTimer;
   bool readingOrigins = false, originAction = false;
   String? originError;
-  List<Game> get games => demo ? demoTitles.map((t) => t.game).toList() : library?.games ?? [];
+  List<Game> get games => demo
+      ? [for (final appId in demoSteamAppIds)
+          Game('steam-$appId', 'Steam app $appId', null, null, steamAppId: appId)]
+      : library?.games ?? [];
 
   @override
   void initState() {
     super.initState();
+    catalog.addListener(_catalogChanged);
+    unawaited(catalog.initialize());
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadDemoSettings());
     search.addListener(() {
@@ -157,8 +168,29 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final locale = Localizations.localeOf(context).languageCode;
+    catalog.language = switch (locale) {
+      'de' => 'german', 'fr' => 'french', 'es' => 'spanish', 'it' => 'italian',
+      'pt' => 'portuguese', 'ru' => 'russian', 'pl' => 'polish', 'ja' => 'japanese',
+      'ko' => 'koreana', 'zh' => 'schinese', _ => 'english',
+    };
+    if (!_catalogStarted) {
+      _catalogStarted = true;
+      if (demo) unawaited(catalog.warm(games));
+    }
+  }
+
+  void _catalogChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    catalog.removeListener(_catalogChanged);
+    if (widget.catalog == null) catalog.dispose();
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     search.dispose();
     cinematic.dispose();
@@ -193,13 +225,13 @@ class _EchoScreenState extends State<EchoScreen>
       final value = await demoSettings.read('defaults.${setting.name}');
       if (value != null && setting.options.contains(value)) defaults[setting] = value;
     }
-    for (final title in demoTitles) {
+    for (final appId in demoSteamAppIds) {
       final profile = <DemoSetting, String>{};
       for (final setting in DemoSetting.values) {
-        final value = await demoSettings.read('game.${title.game.id}.${setting.name}');
+        final value = await demoSettings.read('game.steam-$appId.${setting.name}');
         if (value != null && setting.options.contains(value)) profile[setting] = value;
       }
-      profiles[title.game.id] = profile;
+      profiles['steam-$appId'] = profile;
     }
     if (!mounted) return;
     setState(() {
@@ -232,7 +264,7 @@ class _EchoScreenState extends State<EchoScreen>
       Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
         builder: (context) => EchoSettingsView(
           useToolbar: true,
-          gameName: game.name,
+          gameName: catalog.titleFor(game),
           demo: demo,
           demoEnabled: false,
           onDemo: (_) {},
@@ -248,7 +280,7 @@ class _EchoScreenState extends State<EchoScreen>
     showDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(builder: (context, update) => AlertDialog(
-        title: Text('${game.name} settings'),
+        title: Text('${catalog.titleFor(game)} settings'),
         content: SingleChildScrollView(child: DemoQualityFields(
           values: profile,
           defaults: demoDefaults,
@@ -608,9 +640,6 @@ class _EchoScreenState extends State<EchoScreen>
     });
     try {
       if (mode) {
-        final artworkReady = androidLayout && !GameArtwork.hasDecodedAtlas
-            ? GameArtwork.loadAtlas()
-            : null;
         for (int i = 0; i < 3; i++) {
           if (!mounted || cancelled) return;
           setState(() => launchStep = i);
@@ -624,7 +653,6 @@ class _EchoScreenState extends State<EchoScreen>
             return;
           }
         }
-        if (artworkReady != null) await artworkReady;
         if (!mounted || cancelled) return;
         StreamFormat? format;
         if (androidLayout) {
@@ -656,7 +684,11 @@ class _EchoScreenState extends State<EchoScreen>
           throw StateError('Select a saved Origin first.');
         }
         setState(() => launchStep = 2);
-        final connected = await launchStream(s, original, game);
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
+        final artwork = await catalog.cachedLandscapePath(game);
+        if (!mounted || cancelled) return;
+        final connected = await launchStream(s, original, game,
+          artworkPath: artwork, reduceMotion: reduceMotion);
         if (mounted) setState(() {
           status = connected ? 'Online' : 'Connection cancelled';
           if (connected) recordPlay(game);
@@ -719,16 +751,16 @@ class _EchoScreenState extends State<EchoScreen>
     final order = browserRecent;
     final q = search.text.trim().toLowerCase();
     final list = games.where((game) =>
-        game.name.toLowerCase().contains(q) &&
+        catalog.titleFor(game).toLowerCase().contains(q) &&
         (!showingFavourites || favourites.contains(game.id))).toList();
     list.sort((a, b) {
       if (sort == SortMode.recent) {
         final ai = order.indexOf(a.id), bi = order.indexOf(b.id);
         final c = (ai < 0 ? 9999 : ai).compareTo(bi < 0 ? 9999 : bi);
         if (c != 0) return c;
-        if (demo) return (demoTitle(a)?.order ?? 0).compareTo(demoTitle(b)?.order ?? 0);
+        if (demo) return demoSteamAppIds.indexOf(a.steamAppId ?? 0).compareTo(demoSteamAppIds.indexOf(b.steamAppId ?? 0));
       }
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return catalog.titleFor(a).toLowerCase().compareTo(catalog.titleFor(b).toLowerCase());
     });
     return list;
   }
@@ -822,6 +854,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Future<void> detail(Game game) async {
+    unawaited(catalog.loadGame(game));
     if (androidLayout) {
       if (busy || detailGameId == game.id) return;
       FocusManager.instance.primaryFocus?.unfocus();
@@ -862,7 +895,7 @@ class _EchoScreenState extends State<EchoScreen>
     required VoidCallback onClose,
     bool closeOnAction = false,
   }) {
-    final title = demoTitle(game);
+    final metadata = catalog.metadataFor(game);
     final launch = FilledButton.icon(
       onPressed: busy ? null : () {
         if (closeOnAction) onClose();
@@ -887,10 +920,10 @@ class _EchoScreenState extends State<EchoScreen>
               child: AspectRatio(aspectRatio: 2.1, child: GameArtwork(game: game))),
             const SizedBox(height: 12),
             gameTitleRow(game),
-            Text(title?.genre ?? 'Published on Origin', style: const TextStyle(color: secondaryText)),
-            if (title != null) ...[
+            if (metadata?.genres.isNotEmpty == true) Text(metadata!.genres.join(' · '), style: const TextStyle(color: secondaryText)),
+            if (metadata?.shortDescription.isNotEmpty == true) ...[
               const SizedBox(height: 12),
-              Text(title.description, style: const TextStyle(color: secondaryText, height: 1.4)),
+              Text(metadata!.shortDescription, style: const TextStyle(color: secondaryText, height: 1.4)),
             ],
             if (demo || embeddedStreaming) ListTile(
               contentPadding: EdgeInsets.zero,
@@ -911,8 +944,12 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (androidLayout) return buildAndroid(context);
+  Widget build(BuildContext context) => CatalogScope(
+    notifier: catalog,
+    child: androidLayout ? buildAndroid(context) : buildDesktop(context),
+  );
+
+  Widget buildDesktop(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
       final desktop = constraints.maxWidth >= 900;
       return PopScope(
@@ -1123,13 +1160,16 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget androidLibraryToolbar({required bool compact, required bool reserveSettings}) => Padding(
     padding: EdgeInsets.fromLTRB(compact ? 12 : 20, compact ? 4 : 12, compact ? 8 : 16, compact ? 6 : 12),
-    child: Row(children: [
+    child: compact ? Row(children: [
+      const EchoBrand(),
+      const SizedBox(width: 12),
       Expanded(child: searchField()),
-      if (compact) favouritesFilter(iconOnly: true),
-      if (compact)
-        androidSettingsButton()
-      else if (reserveSettings)
-        const SizedBox(width: 48),
+      favouritesFilter(iconOnly: true),
+      androidSettingsButton(),
+    ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 48, child: Align(alignment: Alignment.centerLeft, child: EchoBrand())),
+      const SizedBox(height: 8),
+      searchField(),
     ]),
   );
 
@@ -1153,7 +1193,10 @@ class _EchoScreenState extends State<EchoScreen>
   Future<void> refreshLibrary() async {
     if (!canRefreshLibrary) return;
     if (demo) {
-      await Future<void>.delayed(const Duration(milliseconds: 450));
+      await Future.wait([
+        catalog.warm(games, refresh: true),
+        Future<void>.delayed(const Duration(milliseconds: 450)),
+      ]);
     } else {
       await sync(showError: true);
     }
@@ -1196,7 +1239,7 @@ class _EchoScreenState extends State<EchoScreen>
           if (game != null && profile != null) {
             if (!embeddedStreaming) return demoGameSettingsPage(game, update);
             return EchoSettingsView(
-              useToolbar: true, gameName: game.name, demo: demo, demoEnabled: false,
+              useToolbar: true, gameName: catalog.titleFor(game), demo: demo, demoEnabled: false,
               onDemo: (_) {},
               load: () => streamSettingsSnapshot(profile: profile),
               change: (key, value) => changeStreamSetting(key, value, profile: profile),
@@ -1245,7 +1288,7 @@ class _EchoScreenState extends State<EchoScreen>
     );
     return Scaffold(
       appBar: AppBar(backgroundColor: Theme.of(context).colorScheme.surface,
-        surfaceTintColor: Colors.transparent, title: Text('${game.name} settings')),
+        surfaceTintColor: Colors.transparent, title: Text('${catalog.titleFor(game)} settings')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         fields('Video', const [DemoSetting.resolution, DemoSetting.refreshRate]),
         fields('Streaming', const [DemoSetting.bitrate]),
@@ -1381,6 +1424,8 @@ class _EchoScreenState extends State<EchoScreen>
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            ChoiceChip(label: const Text('All Games'), selected: !favouritesOnly,
+              onSelected: (_) => setState(() => favouritesOnly = false)),
             favouritesFilter(),
             if (demo) const _Tag('DEMO', icon: Icons.science_outlined),
           ],
@@ -1430,7 +1475,7 @@ class _EchoScreenState extends State<EchoScreen>
         sliver: SliverLayoutBuilder(builder: (context, constraints) {
           const gap = 14.0;
           final width = constraints.crossAxisExtent;
-          final targetWidth = compactLandscape ? 140 : wide ? 180 : 192;
+          final targetWidth = compactLandscape ? 138 : wide ? 166 : androidLayout ? 132 : 176;
           final columns = ((width + gap) / (targetWidth + gap)).ceil().clamp(1, 20);
           final coverWidth = (width - gap * (columns - 1)) / columns;
           final footerHeight = GameCard.footerHeight(context);
@@ -1558,6 +1603,7 @@ class _EchoScreenState extends State<EchoScreen>
         load: streamSettingsSnapshot,
         change: changeStreamSetting,
         action: invokeStreamSetting,
+        artworkSettings: ArtworkSettings(catalog: catalog),
       );
     }
     final content = PanelPage(children: [
@@ -1585,6 +1631,8 @@ class _EchoScreenState extends State<EchoScreen>
               style: const TextStyle(color: secondaryText, height: 1.5))),
       ])),
       const SizedBox(height: 24),
+      ArtworkSettings(catalog: catalog),
+      const SizedBox(height: 12),
       const Text('Nightshift Echo  ·  0.6.0', style: TextStyle(color: secondaryText)),
     ]);
     return useToolbar
@@ -1605,6 +1653,7 @@ class _EchoScreenState extends State<EchoScreen>
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: live && demoFullscreen,
+              artwork: GameArtwork(game: game, asset: GameAsset.landscape),
               video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
               onExpand: live && !demoDisconnected ? openInlineFullscreen : null,
               details: androidGameDetails(
@@ -1630,7 +1679,7 @@ class _EchoScreenState extends State<EchoScreen>
         ListTile(
           contentPadding: EdgeInsets.zero,
           minTileHeight: 48,
-          title: const Text('Adjust per game settings'),
+          title: const Text('Edit stream settings'),
           trailing: const Icon(Icons.chevron_right),
           onTap: busy ? null : () => editDemoGame(game),
         ),
@@ -1651,9 +1700,13 @@ class _EchoScreenState extends State<EchoScreen>
       )),
       const SizedBox(width: 10),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(game.name, style: const TextStyle(
+        Text(catalog.titleFor(game), style: const TextStyle(
           fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -1,
         )),
+        if (catalog.metadataFor(game) case final metadata?)
+          if (metadata.developers.isNotEmpty || metadata.releaseYear.isNotEmpty)
+            Text([...metadata.developers, if (metadata.releaseYear.isNotEmpty) metadata.releaseYear].join(' · '),
+              style: const TextStyle(color: secondaryText, fontSize: 12)),
         if (quality != null)
           Text(quality, style: const TextStyle(color: secondaryText, fontSize: 13)),
       ])),
@@ -1673,16 +1726,48 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Widget? androidGameDescription(Game game) {
-    final title = demoTitle(game);
-    if (title == null) return null;
+    final metadata = catalog.metadataFor(game);
+    if (metadata == null) return null;
+    final facts = [
+      ...metadata.genres,
+      ...metadata.playModes.take(3),
+      if (metadata.controllerSupport == 'full') 'Full controller support',
+      if (metadata.controllerSupport == 'partial') 'Partial controller support',
+    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Align(
-        alignment: Alignment.topLeft,
-        heightFactor: 1,
-        child: Text('${title.genre} · ${title.description}', maxLines: 2,
-          overflow: TextOverflow.ellipsis, style: const TextStyle(color: secondaryText)),
-      ),
+      child: SingleChildScrollView(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (facts.isNotEmpty)
+            Text(facts.join(' · '), style: const TextStyle(color: secondaryText)),
+          if (metadata.shortDescription.isNotEmpty)
+            Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(metadata.shortDescription)),
+          if (metadata.fullDescription.isNotEmpty ||
+              metadata.screenshots.isNotEmpty || metadata.publishers.isNotEmpty)
+            ExpansionTile(
+              title: const Text('About this game'),
+              tilePadding: EdgeInsets.zero,
+              children: [
+                if (metadata.fullDescription.isNotEmpty) Text(metadata.fullDescription),
+                if (metadata.publishers.isNotEmpty) Text(metadata.publishers.join(', ')),
+                if (metadata.platforms.isNotEmpty) Text(metadata.platforms.join(' · ')),
+                if (metadata.screenshots.isNotEmpty)
+                  SizedBox(height: 104, child: ListView.separated(
+                    primary: false, scrollDirection: Axis.horizontal,
+                    itemCount: metadata.screenshots.length,
+                    separatorBuilder: (context, index) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) => AspectRatio(
+                      aspectRatio: 16 / 9, child: GameArtwork(game: game,
+                        asset: GameAsset.screenshot,
+                        screenshot: metadata.screenshots[index].thumbnail,
+                      )),
+                  )),
+              ],
+            ),
+        ],
+      )),
     );
   }
 
@@ -1705,7 +1790,15 @@ class _EchoScreenState extends State<EchoScreen>
         : live ? () => unawaited(closeDemoGame())
         : () => unawaited(play(game));
 
+    final originStatus = demo
+        ? 'Demo Origin · $status'
+        : pending
+            ? status
+            : status == 'Online' ? 'Origin online' : 'Origin · $status';
+
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(originStatus, style: const TextStyle(color: secondaryText, fontSize: 12)),
+      const SizedBox(height: 6),
       GameLaunchButton(
         key: const ValueKey('game-launch-button'),
         label: label,
@@ -1737,7 +1830,7 @@ class _EchoScreenState extends State<EchoScreen>
       borderRadius: BorderRadius.circular(12),
       child: ListTile(
         dense: true,
-        title: Text(game.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(catalog.titleFor(game), maxLines: 1, overflow: TextOverflow.ellipsis),
         leading: const Icon(Icons.play_circle_outline),
         trailing: const Text('Resume'),
         onTap: busy ? null : () => detail(game),
@@ -2046,16 +2139,16 @@ class GameCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: surface,
-    borderRadius: BorderRadius.circular(13),
+    color: Colors.transparent,
+    borderRadius: BorderRadius.circular(8),
     clipBehavior: Clip.antiAlias,
     child: InkWell(onTap: onDetails, focusNode: focusNode, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(child: GameCover(key: coverKey, game: game)),
         SizedBox(height: footerHeight(context), child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-          child: Text(game.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: _titleStyle),
+          padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
+          child: Text(CatalogScope.watch(context)?.titleFor(game) ?? game.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: _titleStyle),
         )),
       ],
     )),

@@ -24,6 +24,7 @@ const _icons = <String, IconData>{
 class EchoSettingsView extends StatefulWidget {
   final bool demo, demoEnabled, useToolbar;
   final String? gameName;
+  final Widget? artworkSettings;
   final Future<SettingsRows> Function()? reset;
   final ValueChanged<bool> onDemo;
   final Future<SettingsRows> Function() load;
@@ -31,7 +32,7 @@ class EchoSettingsView extends StatefulWidget {
   final Future<SettingsRows> Function(String key) action;
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
     required this.onDemo, required this.load, required this.change, required this.action,
-    this.gameName, this.reset, this.useToolbar = false});
+    this.gameName, this.reset, this.artworkSettings, this.useToolbar = false});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
@@ -164,6 +165,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             for (final p in pages)
               routeTile(_icons[p['id']] ?? Icons.tune, _str(p['title']), _str(p['summary']),
                 () => open(_str(p['id']))),
+            if (widget.artworkSettings != null) widget.artworkSettings!,
             const SizedBox(height: 16),
             if (widget.gameName == null) Text('Nightshift Echo · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
           ] else ...[
