@@ -1678,7 +1678,7 @@ class _EchoScreenState extends State<EchoScreen>
         ListTile(
           contentPadding: EdgeInsets.zero,
           minTileHeight: 48,
-          title: const Text('Edit stream settings'),
+          title: const Text('Edit stream settings', maxLines: 2, overflow: TextOverflow.ellipsis),
           trailing: const Icon(Icons.chevron_right),
           onTap: busy ? null : () => editDemoGame(game),
         ),
@@ -1699,7 +1699,7 @@ class _EchoScreenState extends State<EchoScreen>
       )),
       const SizedBox(width: 10),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(catalog.titleFor(game), style: const TextStyle(
+        Text(catalog.titleFor(game), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(
           fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -1,
         )),
         if (catalog.metadataFor(game) case final metadata?)
