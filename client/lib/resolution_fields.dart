@@ -37,8 +37,10 @@ class _ResolutionFieldsState extends State<ResolutionFields> {
   late final _width = TextEditingController(text: _initial?.$1.toString());
   late final _height = TextEditingController(text: _initial?.$2.toString());
   late final _initial = parseCustomResolution(widget.initialValue);
-  late String? _saved =
-      _initial == null ? null : '${_initial!.$1}x${_initial!.$2}';
+  late String? _saved = switch (_initial) {
+    (final width, final height) => '${width}x$height',
+    null => null,
+  };
   bool _saving = false;
   String? _error;
 

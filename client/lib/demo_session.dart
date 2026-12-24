@@ -376,6 +376,11 @@ class _RenderGamePage extends RenderBox
         : mediaColumn;
     final sideArtworkHeight =
         _keepArtworkSize ? sideArtworkWidth / _aspectRatio : pane.height;
+    final stackedArtworkHeight = _keepArtworkSize
+        ? math.min(pane.width / _aspectRatio, pane.height * _previewLimit)
+        : math.min(preferredHeight, math.max(0, pane.height - requiredHeight));
+    final stackedArtworkWidth =
+        _keepArtworkSize ? stackedArtworkHeight * _aspectRatio : pane.width;
     final inline = sideBySide
         ? Rect.fromLTWH(
             (mediaColumn - sideArtworkWidth) / 2,
@@ -384,14 +389,10 @@ class _RenderGamePage extends RenderBox
             sideArtworkHeight,
           )
         : Rect.fromLTWH(
+            (pane.width - stackedArtworkWidth) / 2,
             0,
-            0,
-            pane.width,
-            _keepArtworkSize
-                ? math.min(
-                    pane.width / _aspectRatio, pane.height * _previewLimit)
-                : math.min(
-                    preferredHeight, math.max(0, pane.height - requiredHeight)),
+            stackedArtworkWidth,
+            stackedArtworkHeight,
           );
     final detailsWidth = sideBySide ? sideDetailsWidth : stackedDetailsWidth;
     final detailsOffset = sideBySide

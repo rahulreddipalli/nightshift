@@ -1947,7 +1947,9 @@ class _EchoScreenState extends State<EchoScreen>
       child: AbsorbPointer(
         child: LayoutBuilder(builder: (context, constraints) {
           final display = Offset.zero & constraints.biggest;
-          final source = initialLaunchBounds?.intersect(display) ?? display;
+          final inline = phase == _InitialLaunchPhase.fade || phase == _InitialLaunchPhase.expand;
+          final currentArtwork = inline ? artworkBounds(inlineArtworkKey, launchViewportKey) : null;
+          final source = (currentArtwork ?? initialLaunchBounds)?.intersect(display) ?? display;
           return AnimatedBuilder(
             animation: initialLaunchAnimation,
             builder: (context, _) {
