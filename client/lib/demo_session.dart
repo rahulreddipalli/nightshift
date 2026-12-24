@@ -378,7 +378,7 @@ class _RenderGamePage extends RenderBox
         _keepArtworkSize ? sideArtworkWidth / _aspectRatio : pane.height;
     final stackedArtworkHeight = _keepArtworkSize
         ? math.min(pane.width / _aspectRatio, pane.height * _previewLimit)
-        : math.min(preferredHeight, math.max(0, pane.height - requiredHeight));
+        : math.min(preferredHeight, math.max(0.0, pane.height - requiredHeight));
     final stackedArtworkWidth =
         _keepArtworkSize ? stackedArtworkHeight * _aspectRatio : pane.width;
     final inline = sideBySide
