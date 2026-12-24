@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nightshift/catalog_cache.dart';
 import 'package:nightshift/game_catalog.dart';
+import 'package:nightshift/models.dart';
 
 const steamFixtureTitles = <int, String>{
   1091500: 'Cyberpunk 2077',
@@ -39,6 +40,17 @@ class MemoryCatalogCache implements CatalogCache {
   }
 }
 
+class DemoFixtureCatalog extends GameCatalog {
+  DemoFixtureCatalog(CatalogCache cache)
+      : super(
+            cache: cache,
+            client: MockClient((_) async => http.Response('', 404)));
+
+  @override
+  Future<void> warm(Iterable<Game> games, {bool refresh = false}) =>
+      super.warm(games);
+}
+
 GameCatalog demoCatalogFixture() {
   final cache = MemoryCatalogCache();
   for (final entry in steamFixtureTitles.entries) {
@@ -47,7 +59,14 @@ GameCatalog demoCatalogFixture() {
       DateTime.now(),
     );
   }
+  for (final id in steamFixtureTitles.keys) {
+    for (final kind in GameAsset.values) {
+      for (final provider in ['steam', 'steam-backup']) {
+        cache.entries['miss-art-$provider-steam-$id-${kind.name}'] =
+            CatalogEntry(Uint8List(0), DateTime.now());
+      }
+    }
+  }
   FlutterSecureStorage.setMockInitialValues({});
-  return GameCatalog(
-      cache: cache, client: MockClient((_) async => http.Response('', 404)));
+  return DemoFixtureCatalog(cache);
 }

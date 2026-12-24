@@ -115,8 +115,11 @@ class GameCatalog extends ChangeNotifier {
       return ArtworkConnection.invalid;
     }
     try {
-      await _sgdb('games/steam/570', key);
-      return ArtworkConnection.connected;
+      final response = await _sgdb('games/steam/570', key);
+      return response['success'] == true &&
+              jsonObject(response['data'])['id'] is int
+          ? ArtworkConnection.connected
+          : ArtworkConnection.unavailable;
     } on _CatalogHttpError catch (error) {
       if (error.status == 401 || error.status == 403)
         return ArtworkConnection.invalid;

@@ -359,7 +359,7 @@ void main() {
     await tester.pumpAndSettle();
     final library = find.byKey(const PageStorageKey('android-library'));
     final scroll = tester.widget<CustomScrollView>(library).controller!.position;
-    final start = tester.getCenter(library);
+    final start = tester.getTopLeft(library) + const Offset(140, 120);
 
     final short = await tester.startGesture(start);
     await short.moveBy(const Offset(0, 60));
@@ -539,7 +539,7 @@ void main() {
       await tester.tap(card);
       await tester.pumpAndSettle();
       expect(tester.getRect(details), const Rect.fromLTWH(0, 0, 430, 800));
-      expect(find.descendant(of: details, matching: find.text(game.name)), findsOneWidget);
+      expect(find.descendant(of: details, matching: find.text(steamFixtureTitles[game.steamAppId]!)), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(details, findsNothing);
@@ -772,6 +772,9 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.text('Demo Origin'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('steam-1091500')), 90,
+      scrollable: find.descendant(of: find.byKey(const PageStorageKey('android-library')), matching: find.byType(Scrollable)).first,
+    );
     final card = find.byType(GameCard).first;
     await tester.ensureVisible(card);
     await tester.pumpAndSettle();

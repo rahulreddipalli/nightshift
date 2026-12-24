@@ -170,7 +170,7 @@ class _EchoScreenState extends State<EchoScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final locale = Localizations.localeOf(context).languageCode;
+    final locale = View.of(context).platformDispatcher.locale.languageCode;
     catalog.language = switch (locale) {
       'de' => 'german', 'fr' => 'french', 'es' => 'spanish', 'it' => 'italian',
       'pt' => 'portuguese', 'ru' => 'russian', 'pl' => 'polish', 'ja' => 'japanese',
@@ -1068,7 +1068,6 @@ class _EchoScreenState extends State<EchoScreen>
               child: Column(children: [
                 androidLibraryToolbar(
                   compact: window.compactLandscape,
-                  reserveSettings: window.secondary == null,
                 ),
                 if (error != null) Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1158,16 +1157,16 @@ class _EchoScreenState extends State<EchoScreen>
     })));
   }
 
-  Widget androidLibraryToolbar({required bool compact, required bool reserveSettings}) => Padding(
+  Widget androidLibraryToolbar({required bool compact}) => Padding(
     padding: EdgeInsets.fromLTRB(compact ? 12 : 20, compact ? 4 : 12, compact ? 8 : 16, compact ? 6 : 12),
     child: compact ? Row(children: [
-      const EchoBrand(),
+      const SizedBox(width: 92, height: 48, child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: EchoBrand())),
       const SizedBox(width: 12),
       Expanded(child: searchField()),
       favouritesFilter(iconOnly: true),
       androidSettingsButton(),
     ]) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const SizedBox(height: 48, child: Align(alignment: Alignment.centerLeft, child: EchoBrand())),
+      const SizedBox(height: 48, child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: EchoBrand())),
       const SizedBox(height: 8),
       searchField(),
     ]),

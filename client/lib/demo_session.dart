@@ -131,6 +131,10 @@ class InlineGamePlayer extends StatelessWidget {
         child: _GamePageLayout(
           aspectRatio: artwork == null ? aspectRatio : 16 / 9,
           expansion: expansion,
+          controlReserve: (MediaQuery.textScalerOf(context).scale(40) - 40)
+                  .clamp(0, 80)
+                  .toDouble() *
+              2,
           children: [
             ExcludeSemantics(
               excluding: fullscreen,
@@ -210,10 +214,13 @@ class _PlayerLayersState extends State<_PlayerLayers> {
                 ? Duration.zero
                 : const Duration(milliseconds: 500),
             curve: Curves.easeInOut,
-            onEnd: () {
-              if (widget.video == null && _lastVideo != null)
-                setState(() => _lastVideo = null);
-            },
+            onEnd: reducedMotion
+                ? null
+                : () {
+                    if (widget.video == null && _lastVideo != null) {
+                      setState(() => _lastVideo = null);
+                    }
+                  },
             child: widget.artwork,
           ),
         ),
@@ -225,19 +232,21 @@ class _GamePageLayout extends MultiChildRenderObjectWidget {
   const _GamePageLayout({
     required this.aspectRatio,
     required this.expansion,
+    required this.controlReserve,
     required super.children,
   });
 
   final double aspectRatio;
   final double expansion;
+  final double controlReserve;
 
   @override
   _RenderGamePage createRenderObject(BuildContext context) =>
-      _RenderGamePage(aspectRatio, expansion);
+      _RenderGamePage(aspectRatio, expansion, controlReserve);
 
   @override
   void updateRenderObject(BuildContext context, _RenderGamePage renderObject) {
-    renderObject.updateGeometry(aspectRatio, expansion);
+    renderObject.updateGeometry(aspectRatio, expansion, controlReserve);
   }
 }
 
@@ -247,17 +256,20 @@ class _RenderGamePage extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _GamePageParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _GamePageParentData> {
-  _RenderGamePage(this._aspectRatio, this._expansion);
+  _RenderGamePage(this._aspectRatio, this._expansion, this._controlReserve);
 
   static const _previewLimit = .7;
 
   double _aspectRatio;
   double _expansion;
+  double _controlReserve;
 
-  void updateGeometry(double aspectRatio, double expansion) {
+  void updateGeometry(
+      double aspectRatio, double expansion, double controlReserve) {
     if (aspectRatio == _aspectRatio && expansion == _expansion) return;
     _aspectRatio = aspectRatio;
     _expansion = expansion;
+    _controlReserve = controlReserve;
     markNeedsLayout();
   }
 
@@ -278,8 +290,8 @@ class _RenderGamePage extends RenderBox
     final preferredHeight =
         math.min(size.width / _aspectRatio, size.height * _previewLimit);
     final requiredHeight = details.getMaxIntrinsicHeight(stackedDetailsWidth);
-    var sideBySide = size.width > size.height &&
-        preferredHeight + requiredHeight > size.height;
+    final sideBySide = size.width > size.height &&
+        (size.height < 480 || preferredHeight + requiredHeight > size.height);
     var sideDetailsWidth = math.max(
       size.width * (1 - _previewLimit),
       math.min(220.0, size.width / 2),
@@ -287,8 +299,6 @@ class _RenderGamePage extends RenderBox
     if (sideBySide &&
         details.getMaxIntrinsicHeight(sideDetailsWidth) > size.height) {
       sideDetailsWidth = size.width / 2;
-      sideBySide =
-          details.getMaxIntrinsicHeight(sideDetailsWidth) <= size.height;
     }
 
     final inline = sideBySide
@@ -297,8 +307,8 @@ class _RenderGamePage extends RenderBox
             0,
             0,
             size.width,
-            math.min(
-                preferredHeight, math.max(0, size.height - requiredHeight)));
+            math.min(preferredHeight,
+                math.max(0, size.height - requiredHeight - _controlReserve)));
     final detailsWidth = sideBySide ? sideDetailsWidth : stackedDetailsWidth;
     final detailsOffset = sideBySide
         ? Offset(inline.right, 0)
@@ -356,39 +366,40 @@ class GameLaunchButton extends StatelessWidget {
     final height =
         math.max(48.0, MediaQuery.textScalerOf(context).scale(18) + 24);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 232),
-      child: SizedBox(
-        width: double.infinity,
-        height: height,
-        child: FilledButton(
-          autofocus: true,
-          onPressed: onPressed,
-          clipBehavior: Clip.antiAlias,
-          style: FilledButton.styleFrom(
-            padding: EdgeInsets.zero,
-            disabledForegroundColor: Colors.white,
-            backgroundColor: closingAction ? colorScheme.errorContainer : null,
-            foregroundColor:
-                closingAction ? colorScheme.onErrorContainer : null,
-          ),
-          child: Stack(fit: StackFit.expand, children: [
-            if (connecting)
-              ExcludeSemantics(
-                  child: LinearProgressIndicator(
-                minHeight: height,
-                value: reduceMotion ? (progress ?? 0) : progress,
-                color: const Color(0xff43578e),
-                backgroundColor: const Color(0xff242d3f),
-                borderRadius: BorderRadius.zero,
-              )),
-            Center(
-                child: Semantics(
-              liveRegion: connecting,
-              child: Text(label, textAlign: TextAlign.center),
-            )),
-          ]),
+    return SizedBox(
+      width: double.infinity,
+      height: height,
+      child: FilledButton(
+        autofocus: true,
+        onPressed: onPressed,
+        clipBehavior: Clip.antiAlias,
+        style: FilledButton.styleFrom(
+          padding: EdgeInsets.zero,
+          disabledForegroundColor: Colors.white,
+          backgroundColor: closingAction ? colorScheme.errorContainer : null,
+          foregroundColor: closingAction ? colorScheme.onErrorContainer : null,
         ),
+        child: Stack(fit: StackFit.expand, children: [
+          if (connecting)
+            ExcludeSemantics(
+                child: LinearProgressIndicator(
+              minHeight: height,
+              value: reduceMotion ? (progress ?? 0) : progress,
+              color: const Color(0xff43578e),
+              backgroundColor: const Color(0xff242d3f),
+              borderRadius: BorderRadius.zero,
+            )),
+          Center(
+              child: Semantics(
+            liveRegion: connecting,
+            child: Text(label,
+                textAlign: TextAlign.center,
+                style: Theme.of(context)
+                    .textTheme
+                    .labelLarge
+                    ?.copyWith(fontWeight: FontWeight.w700)),
+          )),
+        ]),
       ),
     );
   }
