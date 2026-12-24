@@ -106,6 +106,14 @@ def patch_launch(artemis: Path) -> None:
         "        if (!com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))\n    " + anchor)
     anchor = "            spinner.setMessage(getResources().getString(R.string.unlocking_or_starting));"
     source = once(source, anchor, "            if (spinner != null)\n    " + anchor)
+    for method in ("onKeyDown", "onKeyUp"):
+        anchor = f"    public boolean {method}(int keyCode, KeyEvent event) {{"
+        source = once(source, anchor, anchor + """
+        if (echoArtwork != null && echoArtwork.blocksInput() && keyCode != KeyEvent.KEYCODE_BACK)
+            return true;""")
+    anchor = "    public boolean onGenericMotionEvent(MotionEvent event) {"
+    source = once(source, anchor, anchor + """
+        if (echoArtwork != null && echoArtwork.blocksInput()) return true;""")
     game.write_text(source)
 
     renderer = java / "binding/video/MediaCodecDecoderRenderer.java"

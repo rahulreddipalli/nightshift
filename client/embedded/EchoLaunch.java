@@ -98,6 +98,7 @@ public final class EchoLaunch {
         private final boolean cinematic;
         private Bitmap artworkBitmap;
         private boolean presented;
+        private boolean revealed;
         private boolean closing;
         private boolean disposed;
 
@@ -111,7 +112,7 @@ public final class EchoLaunch {
             overlay.setBackgroundColor(cinematic ? Color.BLACK : 0xff101726);
             overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             overlay.setFocusable(false);
-            overlay.setClickable(false);
+            overlay.setClickable(cinematic);
             content.addView(overlay, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -162,15 +163,25 @@ public final class EchoLaunch {
             reveal();
         }
 
+        public boolean blocksInput() {
+            return cinematic && !disposed && !closing && !revealed;
+        }
+
+        private void uncover() {
+            overlay.setVisibility(View.INVISIBLE);
+            overlay.setClickable(false);
+            revealed = true;
+        }
+
         private void reveal() {
             if (disposed || closing) return;
             if (duration == 0) {
-                overlay.setVisibility(View.INVISIBLE);
+                uncover();
                 return;
             }
             overlay.animate().alpha(0).setDuration(duration)
                 .setInterpolator(new AccelerateDecelerateInterpolator())
-                .withEndAction(() -> overlay.setVisibility(View.INVISIBLE)).start();
+                .withEndAction(this::uncover).start();
         }
 
         public boolean beforeFinish(Runnable finish) {
