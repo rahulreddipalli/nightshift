@@ -131,10 +131,8 @@ class InlineGamePlayer extends StatelessWidget {
         child: _GamePageLayout(
           aspectRatio: artwork == null ? aspectRatio : 16 / 9,
           expansion: expansion,
-          controlReserve: (MediaQuery.textScalerOf(context).scale(40) - 40)
-                  .clamp(0, 80)
-                  .toDouble() *
-              2,
+          previewScale:
+              MediaQuery.textScalerOf(context).scale(1).clamp(1, 3).toDouble(),
           children: [
             ExcludeSemantics(
               excluding: fullscreen,
@@ -232,21 +230,21 @@ class _GamePageLayout extends MultiChildRenderObjectWidget {
   const _GamePageLayout({
     required this.aspectRatio,
     required this.expansion,
-    required this.controlReserve,
+    required this.previewScale,
     required super.children,
   });
 
   final double aspectRatio;
   final double expansion;
-  final double controlReserve;
+  final double previewScale;
 
   @override
   _RenderGamePage createRenderObject(BuildContext context) =>
-      _RenderGamePage(aspectRatio, expansion, controlReserve);
+      _RenderGamePage(aspectRatio, expansion, previewScale);
 
   @override
   void updateRenderObject(BuildContext context, _RenderGamePage renderObject) {
-    renderObject.updateGeometry(aspectRatio, expansion, controlReserve);
+    renderObject.updateGeometry(aspectRatio, expansion, previewScale);
   }
 }
 
@@ -256,20 +254,22 @@ class _RenderGamePage extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _GamePageParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _GamePageParentData> {
-  _RenderGamePage(this._aspectRatio, this._expansion, this._controlReserve);
+  _RenderGamePage(this._aspectRatio, this._expansion, this._previewScale);
 
   static const _previewLimit = .7;
 
   double _aspectRatio;
   double _expansion;
-  double _controlReserve;
+  double _previewScale;
 
   void updateGeometry(
-      double aspectRatio, double expansion, double controlReserve) {
-    if (aspectRatio == _aspectRatio && expansion == _expansion) return;
+      double aspectRatio, double expansion, double previewScale) {
+    if (aspectRatio == _aspectRatio &&
+        expansion == _expansion &&
+        previewScale == _previewScale) return;
     _aspectRatio = aspectRatio;
     _expansion = expansion;
-    _controlReserve = controlReserve;
+    _previewScale = previewScale;
     markNeedsLayout();
   }
 
@@ -288,7 +288,8 @@ class _RenderGamePage extends RenderBox
     final player = childAfter(description)!;
     final stackedDetailsWidth = math.min(size.width, 720.0);
     final preferredHeight =
-        math.min(size.width / _aspectRatio, size.height * _previewLimit);
+        math.min(size.width / _aspectRatio, size.height * _previewLimit) /
+            _previewScale;
     final requiredHeight = details.getMaxIntrinsicHeight(stackedDetailsWidth);
     final sideBySide = size.width > size.height &&
         (size.height < 480 || preferredHeight + requiredHeight > size.height);
@@ -307,8 +308,8 @@ class _RenderGamePage extends RenderBox
             0,
             0,
             size.width,
-            math.min(preferredHeight,
-                math.max(0, size.height - requiredHeight - _controlReserve)));
+            math.min(
+                preferredHeight, math.max(0, size.height - requiredHeight)));
     final detailsWidth = sideBySide ? sideDetailsWidth : stackedDetailsWidth;
     final detailsOffset = sideBySide
         ? Offset(inline.right, 0)
@@ -394,10 +395,14 @@ class GameLaunchButton extends StatelessWidget {
             liveRegion: connecting,
             child: Text(label,
                 textAlign: TextAlign.center,
-                style: Theme.of(context)
-                    .textTheme
-                    .labelLarge
-                    ?.copyWith(fontWeight: FontWeight.w700)),
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: onPressed == null
+                          ? Colors.white
+                          : closingAction
+                              ? colorScheme.onErrorContainer
+                              : colorScheme.onPrimary,
+                    )),
           )),
         ]),
       ),
