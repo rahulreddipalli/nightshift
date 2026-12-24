@@ -7,38 +7,45 @@ import androidx.preference.PreferenceManager;
 import com.limelight.EditProfileActivity;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
 public final class EchoGameProfile {
     public static final String EXTRA = "com.nightshift.echo.GAME_PROFILE";
 
-    private static final Set<String> GLOBAL_ONLY = globalOnlyKeys();
+    static final String[] VIDEO = {
+        "list_resolution", "list_fps", "checkbox_enable_hdr"
+    };
+    static final String[] STREAMING = {
+        "seekbar_bitrate_kbps", "video_format", "frame_pacing"
+    };
+    static final String[] CONTROLS = {
+        "checkbox_show_onscreen_controls", "checkbox_onscreen_style_official",
+        "mouse_mode_list", "checkbox_enable_keyboard", "keyboard_axi_list",
+        "checkbox_enable_keyboard_square", "checkbox_enable_clear_default_special_button",
+        "seekbar_deadzone", "checkbox_multi_controller",
+        "seekbar_trackpad_sensitivity_x", "seekbar_trackpad_sensitivity_y"
+    };
 
-    private static Set<String> globalOnlyKeys() {
-        Set<String> keys = new HashSet<>();
-        keys.add("checkbox_usb_driver");
-        keys.add("checkbox_usb_bind_all");
-        keys.add("seekbar_metered_bitrate_kbps");
-        for (EchoSettingsPages.Page page : EchoSettingsPages.ALL) {
-            if ("interface".equals(page.id) || "host".equals(page.id)) {
-                Collections.addAll(keys, page.basic);
-                Collections.addAll(keys, page.advanced);
-            }
-        }
+    private static final Set<String> OVERRIDES = overrideKeys();
+
+    private static Set<String> overrideKeys() {
+        Set<String> keys = new java.util.HashSet<>();
+        Collections.addAll(keys, VIDEO);
+        Collections.addAll(keys, STREAMING);
+        Collections.addAll(keys, CONTROLS);
+        Collections.addAll(keys, "edit_diy_w_h", "custom_refresh_rate", "edit_diy_bitrate");
         return keys;
     }
 
     static boolean allowsOverride(String key) {
-        return !GLOBAL_ONLY.contains(key);
+        return key != null && (OVERRIDES.contains(key) || key.startsWith("echo_button_"));
     }
 
     private static Map<String, ?> gameValues(Context context, String id) {
         Map<String, Object> values = new HashMap<>(stored(context, id).getAll());
-        // Older Echo previews saved these keys in game profiles. The global
-        // settings now take precedence in both the editor and live streams.
-        values.keySet().removeAll(GLOBAL_ONLY);
+        // Retain older saved preferences on disk while taking global values for retired overrides.
+        values.keySet().removeIf(key -> !allowsOverride(key));
         return values;
     }
 

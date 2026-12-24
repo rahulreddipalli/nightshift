@@ -205,6 +205,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
         },
         child: Scaffold(
         appBar: AppBar(
+          backgroundColor: colors.surface,
+          surfaceTintColor: Colors.transparent,
           toolbarHeight: toolbarHeight,
           leading: IconButton(
             tooltip: backLabel,

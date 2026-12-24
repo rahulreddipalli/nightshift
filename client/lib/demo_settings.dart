@@ -39,17 +39,19 @@ class DemoQualityFields extends StatelessWidget {
     required this.values,
     required this.onChanged,
     this.defaults,
+    this.settings = DemoSetting.values,
   });
 
   final Map<DemoSetting, String> values;
   final Map<DemoSetting, String>? defaults;
+  final List<DemoSetting> settings;
   final void Function(DemoSetting, String?) onChanged;
 
   @override
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final setting in DemoSetting.values)
+          for (final setting in settings)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: InputDecorator(

@@ -350,6 +350,49 @@ void main() {
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
   });
 
+  testWidgets('Pull refresh is resisted, triggers at the threshold and works in an empty filtered demo library', (tester) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final scroll = tester.widget<CustomScrollView>(library).controller!.position;
+    final start = tester.getCenter(library);
+
+    final short = await tester.startGesture(start);
+    await short.moveBy(const Offset(0, 60));
+    await tester.pump();
+    expect(find.text('Refresh library'), findsOneWidget);
+    expect(find.text('Refreshing library'), findsNothing);
+    await short.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Refresh library'), findsNothing);
+
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('Starfall Route'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'No matching games');
+    await tester.pumpAndSettle();
+    final drag = await tester.startGesture(start);
+    await drag.moveBy(const Offset(0, 60));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, 140));
+    await tester.pump();
+    expect(find.text('Refreshing library'), findsOneWidget);
+    await drag.moveBy(const Offset(0, 40));
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Refreshing library'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('Refreshing library'), findsNothing);
+    expect(find.text('No games found'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'No matching games');
+  });
+
   testWidgets('Short landscape puts search and favourites above the game grid', (tester) async {
     tester.view.physicalSize = const Size(820, 380);
     tester.view.devicePixelRatio = 1;
@@ -411,10 +454,38 @@ void main() {
     tester.view.physicalSize = const Size(820, 380);
     await tester.pumpAndSettle();
     expect(tester.getRect(toolbar), const Rect.fromLTWH(16, 12, 788, 56));
-    await tester.tap(find.text('Done'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(gameOptions, findsOneWidget);
     expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
+  });
+
+  testWidgets('Reset affects only the selected demo game profile', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'echo.demo.game.demo-0.resolution': '2160p',
+      'echo.demo.game.demo-1.resolution': '1080p',
+    });
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EchoApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(GameCard, 'Afterlight'));
+    await tester.pumpAndSettle();
+    expect(find.text('3840 × 2160 · 60 Hz · 50 Mbps'), findsOneWidget);
+    await tester.tap(find.text('Adjust per game settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset game settings to defaults'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(GameCard, 'Iron Meridian'));
+    await tester.pumpAndSettle();
+    expect(find.text('1920 × 1080 · 60 Hz · 50 Mbps'), findsOneWidget);
   });
 
   testWidgets('Portrait Settings and Origins keep rounded bounds inside the library viewport', (tester) async {
@@ -425,7 +496,14 @@ void main() {
     await tester.pumpWidget(const EchoApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Settings'));
+    final gear = find.byTooltip('Settings');
+    final gearBounds = tester.getRect(gear);
+    expect(gearBounds.size, const Size(48, 48));
+    await tester.tap(gear);
+    await tester.pump();
+    await tester.pump();
+    final panel = find.byKey(const ValueKey('android-settings-panel'));
+    expect(tester.getRect(panel), gearBounds);
     await tester.pumpAndSettle();
     final settingsToolbar = find.widgetWithText(AppBar, 'Settings');
     expect(tester.getRect(settingsToolbar).left, 16);
@@ -434,12 +512,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(settingsToolbar, findsNothing);
 
+    final origin = find.byKey(const ValueKey('origin-bubble'));
+    final collapsed = tester.widget<Material>(origin).shape! as RoundedRectangleBorder;
+    expect(collapsed.borderRadius, BorderRadius.circular(22));
+    expect(collapsed.side, BorderSide.none);
     await tester.tap(find.text('Demo Origin'));
     await tester.pumpAndSettle();
-    final origin = find.byKey(const ValueKey('origin-bubble'));
     expect(tester.getRect(origin), const Rect.fromLTRB(16, 12, 414, 784));
     final shape = tester.widget<Material>(origin).shape! as RoundedRectangleBorder;
     expect(shape.borderRadius, BorderRadius.circular(22));
+    expect(shape.side, BorderSide.none);
   });
 
   testWidgets('Game cards open the selected edge-to-edge page and return to the grid', (tester) async {

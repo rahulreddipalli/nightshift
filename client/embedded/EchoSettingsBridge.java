@@ -5,6 +5,7 @@ import android.net.ConnectivityManager;
 import android.os.Bundle;
 import androidx.fragment.app.Fragment;
 import com.limelight.EditProfileActivity;
+import java.util.Collections;
 import java.util.Objects;
 import androidx.fragment.app.FragmentActivity;
 import androidx.preference.EditTextPreference;
@@ -167,21 +168,37 @@ public final class EchoSettingsBridge {
         return out;
     }
 
+    private Map<String,Object> page(String id, String title, String summary,
+                                    List<Map<String,Object>> basic, List<Map<String,Object>> advanced) {
+        Map<String,Object> data = new HashMap<>();
+        data.put("id", id);
+        data.put("title", title);
+        data.put("summary", summary);
+        data.put("basic", basic);
+        data.put("advanced", advanced);
+        return data;
+    }
+
     private List<Map<String,Object>> snapshot() {
         StreamSettings.SettingsFragment f = model();
         List<Map<String,Object>> pages = new ArrayList<>();
+        if (profile != null) {
+            pages.add(page("video", "Video", "Resolution, frame rate and HDR",
+                rows(f, EchoGameProfile.VIDEO), Collections.emptyList()));
+            pages.add(page("performance", "Streaming", "Bitrate, codec and frame pacing",
+                rows(f, EchoGameProfile.STREAMING), Collections.emptyList()));
+            List<Map<String,Object>> controls = rows(f, EchoGameProfile.CONTROLS);
+            appendMappings(controls);
+            pages.add(page("controller", "Controls", "Controller, touch, mouse and keyboard",
+                controls, Collections.emptyList()));
+            return pages;
+        }
         for (EchoSettingsPages.Page page : EchoSettingsPages.ALL) {
             List<Map<String,Object>> basic = rows(f, page.basic);
             List<Map<String,Object>> advanced = rows(f, page.advanced);
             if ("controller".equals(page.id)) appendMappings(advanced);
             if (basic.isEmpty() && advanced.isEmpty()) continue;
-            Map<String,Object> data = new HashMap<>();
-            data.put("id", page.id);
-            data.put("title", page.title);
-            data.put("summary", page.summary);
-            data.put("basic", basic);
-            data.put("advanced", advanced);
-            pages.add(data);
+            pages.add(page(page.id, page.title, page.summary, basic, advanced));
         }
         return pages;
     }
@@ -207,6 +224,7 @@ public final class EchoSettingsBridge {
             Map<String,Object> row = new HashMap<>(Map.of(
                 "key", key, "title", BUTTON_LABELS[i] + " button mapping", "kind", "choice",
                 "value", Integer.toString(mapped(mappingStore(), source)), "options", choices));
+            if (profile != null) row.put("overridden", mappingStore().contains(key));
             rows.add(row);
         }
     }

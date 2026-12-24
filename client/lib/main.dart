@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'android_layout.dart';
+import 'library_refresh.dart';
 import 'demo_settings.dart';
 import 'demo_session.dart';
 import 'core.dart';
@@ -92,6 +93,7 @@ class _EchoScreenState extends State<EchoScreen>
   final previewArtworkKey = GlobalKey();
   final desktopViewportKey = GlobalKey();
   final androidViewportKey = GlobalKey();
+  final settingsButtonKey = GlobalKey();
   final headerCoverKey = GlobalKey();
   final libraryCoverKeys = <String, GlobalKey>{};
   late final gamePageAnimation = AnimationController(vsync: this, value: 1);
@@ -724,7 +726,7 @@ class _EchoScreenState extends State<EchoScreen>
         final ai = order.indexOf(a.id), bi = order.indexOf(b.id);
         final c = (ai < 0 ? 9999 : ai).compareTo(bi < 0 ? 9999 : bi);
         if (c != 0) return c;
-        if (demo) return (demoTitle(a)?.art ?? 0).compareTo(demoTitle(b)?.art ?? 0);
+        if (demo) return (demoTitle(a)?.order ?? 0).compareTo(demoTitle(b)?.order ?? 0);
       }
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
@@ -1050,7 +1052,10 @@ class _EchoScreenState extends State<EchoScreen>
                     child: demoResumeBar(demoSession!),
                   ),
                 Expanded(child: loaded
-                    ? libraryBody(false, compactLandscape: window.compactLandscape, wide: window.roomy)
+                    ? LibraryRefresh(
+                        onRefresh: canRefreshLibrary && !covered ? refreshLibrary : null,
+                        child: libraryBody(false, compactLandscape: window.compactLandscape, wide: window.roomy),
+                      )
                     : const Center(child: CircularProgressIndicator())),
               ]),
             ))),
@@ -1058,8 +1063,7 @@ class _EchoScreenState extends State<EchoScreen>
           if (!window.compactLandscape && !covered) Positioned(
             top: region.top + 12,
             right: window.viewport.right - region.right + 16,
-            child: IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
-              icon: const Icon(Icons.settings_outlined)),
+            child: androidSettingsButton(),
           ),
           if (loaded && launching == null && selected == null)
             Positioned.fromRect(
@@ -1122,18 +1126,38 @@ class _EchoScreenState extends State<EchoScreen>
     child: Row(children: [
       Expanded(child: searchField()),
       if (compact) favouritesFilter(iconOnly: true),
-      if (!demo) IconButton(
-        tooltip: 'Refresh library',
-        onPressed: busy ? null : () => sync(showError: true),
-        icon: const Icon(Icons.sync_rounded),
-      ),
       if (compact)
-        IconButton(tooltip: 'Settings', onPressed: loaded ? openAndroidSettings : null,
-          icon: const Icon(Icons.settings_outlined))
+        androidSettingsButton()
       else if (reserveSettings)
         const SizedBox(width: 48),
     ]),
   );
+
+  Widget androidSettingsButton() => SizedBox.square(
+    key: settingsButtonKey,
+    dimension: 48,
+    child: IconButton(
+      tooltip: 'Settings',
+      onPressed: loaded ? openAndroidSettings : null,
+      style: IconButton.styleFrom(
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius)),
+      ),
+      icon: const Icon(Icons.settings_outlined),
+    ),
+  );
+
+  bool get canRefreshLibrary =>
+      !busy && (demo || (embeddedStreaming ? selectedOrigin != null : settings.configured));
+
+  Future<void> refreshLibrary() async {
+    if (!canRefreshLibrary) return;
+    if (demo) {
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+    } else {
+      await sync(showError: true);
+    }
+  }
 
   Widget buildTop(bool desktop) => Padding(
     padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
@@ -1155,6 +1179,8 @@ class _EchoScreenState extends State<EchoScreen>
     if (settingsOpen || page == EchoPage.origin) return;
     final profile = game == null ? null : gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
     final focus = FocusManager.instance.primaryFocus;
+    final settingsAnchor = game == null
+        ? artworkBounds(settingsButtonKey, androidViewportKey) : null;
     final duration = androidExpandDuration(context);
     setState(() => settingsOpen = true);
     await Navigator.of(context).push(PageRouteBuilder<void>(
@@ -1163,6 +1189,9 @@ class _EchoScreenState extends State<EchoScreen>
       reverseTransitionDuration: duration,
       pageBuilder: (routeContext, animation, _) => AndroidSettingsPanel(
         animation: animation,
+        anchor: game == null
+            ? () => artworkBounds(settingsButtonKey, androidViewportKey) ?? settingsAnchor
+            : null,
         child: StatefulBuilder(builder: (context, update) {
           if (game != null && profile != null) {
             if (!embeddedStreaming) return demoGameSettingsPage(game, update);
@@ -1196,19 +1225,40 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget demoGameSettingsPage(Game game, StateSetter update) {
     final profile = demoProfiles.putIfAbsent(game.id, () => {});
+    Widget fields(String title, List<DemoSetting> settings) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        DemoQualityFields(values: profile, defaults: demoDefaults, settings: settings,
+          onChanged: (setting, value) {
+            update(() {
+              if (value == null) {
+                profile.remove(setting);
+              } else {
+                profile[setting] = value;
+              }
+            });
+            saveDemoSetting('game.${game.id}.${setting.name}', value);
+          }),
+      ],
+    );
     return Scaffold(
-      appBar: AppBar(title: Text('${game.name} settings')),
+      appBar: AppBar(backgroundColor: Theme.of(context).colorScheme.surface,
+        surfaceTintColor: Colors.transparent, title: Text('${game.name} settings')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        DemoQualityFields(values: profile, defaults: demoDefaults, onChanged: (setting, value) {
-          update(() {
-            if (value == null) {
-              profile.remove(setting);
-            } else {
-              profile[setting] = value;
+        fields('Video', const [DemoSetting.resolution, DemoSetting.refreshRate]),
+        fields('Streaming', const [DemoSetting.bitrate]),
+        TextButton(
+          onPressed: () {
+            final changed = profile.keys.toList();
+            update(profile.clear);
+            for (final setting in changed) {
+              saveDemoSetting('game.${game.id}.${setting.name}', null);
             }
-          });
-          saveDemoSetting('game.${game.id}.${setting.name}', value);
-        }),
+          },
+          child: const Text('Reset game settings to defaults'),
+        ),
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
       ]),
     );
@@ -1234,7 +1284,6 @@ class _EchoScreenState extends State<EchoScreen>
           originCardHeight,
         );
         final bounds = Rect.lerp(collapsed, androidBubbleBounds(viewport), progress)!;
-        final radius = 14 + (androidBubbleRadius - 14) * progress;
         return Stack(children: [
           if (expanded || progress > 0) Positioned.fill(child: IgnorePointer(
             ignoring: !expanded,
@@ -1250,8 +1299,7 @@ class _EchoScreenState extends State<EchoScreen>
               key: const ValueKey('origin-bubble'),
               color: Color.lerp(surface, ink, progress),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(radius),
-                side: const BorderSide(color: edge),
+                borderRadius: BorderRadius.circular(androidBubbleRadius),
               ),
               clipBehavior: Clip.antiAlias,
               child: Stack(fit: StackFit.expand, children: [
@@ -1316,6 +1364,9 @@ class _EchoScreenState extends State<EchoScreen>
     final filtered = filteredGames();
     return CustomScrollView(
       controller: androidLayout ? libraryScroll : null,
+      physics: androidLayout
+          ? const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics())
+          : null,
       key: androidLayout ? const PageStorageKey('android-library') : null,
       slivers: [
       if (!androidLayout && !desktop) SliverToBoxAdapter(child: Padding(

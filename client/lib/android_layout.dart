@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show DisplayFeatureState, DisplayFeatureType, lerpDouble;
+import 'dart:ui' show DisplayFeatureState, DisplayFeatureType;
 
 import 'package:flutter/material.dart';
 
@@ -74,47 +74,15 @@ Duration androidExpandDuration(BuildContext context) =>
         ? Duration.zero
         : const Duration(milliseconds: 260);
 
-class AndroidBubbleTransition extends StatelessWidget {
-  const AndroidBubbleTransition({
-    super.key,
-    required this.animation,
-    required this.alignment,
-    required this.child,
-  });
-
-  final Animation<double> animation;
-  final Alignment alignment;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-        animation: animation,
-        child: child,
-        builder: (context, child) {
-          final reveal = androidExpandCurve.transform(animation.value);
-          return Transform.scale(
-            alignment: alignment,
-            scale: lerpDouble(.12, 1, reveal)!,
-            child: Opacity(
-              opacity: reveal,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(androidBubbleRadius),
-                child: child,
-              ),
-            ),
-          );
-        },
-      );
-}
-
 /// Keep the settings subtree at the same position in the widget tree on resize.
 /// The route owns focus and Back while the bounds adapt independently.
 class AndroidSettingsPanel extends StatelessWidget {
   const AndroidSettingsPanel(
-      {super.key, required this.animation, required this.child});
+      {super.key, required this.animation, required this.child, this.anchor});
 
   final Animation<double> animation;
   final Widget child;
+  final Rect? Function()? anchor;
 
   @override
   Widget build(BuildContext context) {
@@ -131,13 +99,34 @@ class AndroidSettingsPanel extends StatelessWidget {
             onTap: () => Navigator.of(context).pop(),
             child: const ColoredBox(color: Color(0x66000000)),
           )),
-          Positioned.fromRect(
-            rect: panel,
-            child: AndroidBubbleTransition(
-              animation: animation,
-              alignment: Alignment.topRight,
-              child: child,
-            ),
+          AnimatedBuilder(
+            animation: animation,
+            child: child,
+            builder: (context, child) {
+              final progress = androidExpandCurve.transform(animation.value);
+              final button = anchor?.call();
+              final source = button != null && window.viewport.overlaps(button)
+                  ? button
+                  : Rect.fromLTWH(panel.right - 48, panel.top, 48, 48);
+              return Positioned.fromRect(
+                rect: Rect.lerp(source, panel, progress)!,
+                child: ClipRRect(
+                  key: const ValueKey('android-settings-panel'),
+                  borderRadius: BorderRadius.circular(androidBubbleRadius),
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: OverflowBox(
+                      alignment: Alignment.topRight,
+                      minWidth: panel.width,
+                      maxWidth: panel.width,
+                      minHeight: panel.height,
+                      maxHeight: panel.height,
+                      child: Opacity(opacity: progress, child: child),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ]);
       }),
