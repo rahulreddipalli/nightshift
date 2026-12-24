@@ -115,6 +115,9 @@ class InlineGamePlayer extends StatelessWidget {
 
   static const transitionDuration = Duration(milliseconds: 320);
   static const artworkRadius = 12.0;
+
+  static bool usesLandscapeDetails(Size pane) =>
+      pane.width >= 360 && pane.width > pane.height;
   final double aspectRatio;
   final bool fullscreen;
   final Widget? video;
@@ -358,12 +361,17 @@ class _RenderGamePage extends RenderBox
     final requiredHeight = _keepArtworkSize
         ? 0.0
         : details.getMaxIntrinsicHeight(stackedDetailsWidth);
-    final sideBySide = pane.width > pane.height &&
-        (pane.height < 480 || preferredHeight + requiredHeight > pane.height);
-    var sideDetailsWidth = math.max(
-      pane.width * (1 - _previewLimit),
-      math.min(220.0, pane.width / 2),
+    final sideBySide = _keepArtworkSize
+        ? InlineGamePlayer.usesLandscapeDetails(pane.size)
+        : pane.width > pane.height &&
+            (pane.height < 480 || preferredHeight + requiredHeight > pane.height);
+    final minimumInfoWidth = math.min(
+      240.0 + (_previewScale - 1) * 72,
+      math.max(0.0, pane.width - 144),
     );
+    var sideDetailsWidth = _keepArtworkSize
+        ? math.max(minimumInfoWidth, pane.width - pane.height * _aspectRatio)
+        : math.max(pane.width * (1 - _previewLimit), math.min(220.0, pane.width / 2));
     if (!_keepArtworkSize &&
         sideBySide &&
         details.getMaxIntrinsicHeight(sideDetailsWidth) > pane.height) {

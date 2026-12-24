@@ -140,6 +140,8 @@ void main() {
     expect(ModalRoute.of(tester.element(page)), same(route));
     expect(find.descendant(of: player, matching: find.byType(IconButton)), findsNothing);
     expect(find.byTooltip('Minimize'), findsNothing);
+    final libraryBack = find.byKey(const ValueKey('game-back-to-library'));
+    expect(libraryBack, findsNothing);
     expect(immersive, [true]);
 
     final scene = find.byType(DemoScene);
@@ -156,10 +158,10 @@ void main() {
     expect(immersive, [true, false]);
 
     expect(find.byTooltip('Demo session controls'), findsNothing);
-    expect(find.byTooltip('Back to library'), findsNothing);
+    expect(libraryBack.hitTestable(), findsOneWidget);
 
     Future<void> simulateInOrigin(String action) async {
-      await tester.binding.handlePopRoute();
+      await tester.tap(libraryBack);
       await finishGamePageMotion(tester);
       await tester.tap(find.text('Demo Origin'));
       await tester.pump();
@@ -206,14 +208,35 @@ void main() {
     expect(find.descendant(of: runningCard, matching: find.text('Running Cyberpunk 2077')), findsOneWidget);
     expect(find.text('Resume'), findsOneWidget);
     expect(find.descendant(of: runningCard, matching: find.text('Close game')), findsNothing);
+    final portrait = find.byTooltip('Open Cyberpunk 2077 details');
+    final resumeButton = find.ancestor(
+      of: find.text('Resume'),
+      matching: find.byWidgetPredicate((widget) => widget is TextButton),
+    ).first;
+    void expectOriginAlignment(Finder resume) {
+      final center = tester.getCenter(runningCard).dy;
+      final portraitCenter = tester.getCenter(portrait).dy;
+      final resumeCenter = tester.getCenter(resume).dy;
+      expect(portraitCenter, closeTo(center, .5));
+      expect(resumeCenter, closeTo(center, .5));
+      expect(portraitCenter, closeTo(resumeCenter, .1));
+    }
+
+    expectOriginAlignment(resumeButton);
     final phoneBounds = tester.getRect(runningCard);
     expect(phoneBounds, const Rect.fromLTWH(20, 818, 390, 72));
     tester.view.physicalSize = const Size(1024, 700);
     await tester.pump();
     expect(tester.getRect(runningCard), const Rect.fromLTWH(544, 618, 460, 72));
+    expectOriginAlignment(resumeButton);
+    tester.view.physicalSize = const Size(320, 760);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pump();
+    expectOriginAlignment(find.byTooltip('Resume'));
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
     tester.view.physicalSize = const Size(430, 900);
     await tester.pump();
-    final portrait = find.byTooltip('Open Cyberpunk 2077 details');
     await tester.tap(portrait);
     await finishGamePageMotion(tester);
     expect(tester.getRect(player), inline);
@@ -291,7 +314,8 @@ void main() {
     final metadata = find.text(description);
     final bounds = tester.getRect(player);
     expect(bounds.size, const Size(380, 213.75));
-    expect(find.text('Studio · 2020'), findsOneWidget);
+    expect(find.text('Studio'), findsOneWidget);
+    expect(find.text(' · 2020'), findsOneWidget);
     expect(find.text('About this game'), findsNothing);
     expect(find.text('Long storefront text'), findsNothing);
     await tester.ensureVisible(metadata);
@@ -300,6 +324,105 @@ void main() {
     expect(find.text('RPG · Full controller support'), findsOneWidget);
     expect(tester.getRect(player), bounds);
   });
+
+  testWidgets('Hades and Sekiro share a fixed header and pinned navigation', (tester) async {
+    tester.view.physicalSize = const Size(430, 840);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    final search = find.byType(TextField);
+    final header = find.byKey(const ValueKey('game-detail-header'));
+    final portrait = find.byKey(const ValueKey('game-detail-portrait'));
+    final headerText = find.byKey(const ValueKey('game-detail-header-text'));
+    final origin = find.byKey(const ValueKey('game-detail-origin-row'));
+    final launch = find.byKey(const ValueKey('game-launch-button'));
+    final settings = find.text('Edit stream settings');
+    final back = find.byKey(const ValueKey('game-back-to-library'));
+
+    Future<List<Rect>> openGame(String title, String id) async {
+      await tester.enterText(search, title);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('steam-$id')));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(portrait), const Size(48, 72));
+      expect(tester.getCenter(portrait).dy, closeTo(tester.getCenter(headerText).dy, .1));
+      expect(find.descendant(of: origin, matching: find.byTooltip('Add favourite')), findsOneWidget);
+      return [tester.getRect(header), tester.getRect(launch), tester.getRect(settings)];
+    }
+
+    final hades = await openGame('Hades', '1145360');
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'Hades');
+    expect(await openGame('Sekiro', '814380'), hades);
+
+    tester.view.physicalSize = const Size(860, 360);
+    await tester.pumpAndSettle();
+    final hero = tester.getRect(find.byKey(const ValueKey('game-player')));
+    expect(hero.size.aspectRatio, closeTo(16 / 9, .001));
+    expect(hero.width, closeTo(620, .01));
+    expect(tester.getSize(portrait), const Size(40, 60));
+    final footer = tester.getRect(back);
+    expect(footer.left, greaterThan(hero.right));
+    expect(footer.bottom, greaterThan(340));
+    await tester.ensureVisible(settings);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(back), footer);
+    expect(back.hitTestable(), findsOneWidget);
+    tester.view.padding = const FakeViewPadding(left: 24, right: 12, top: 8, bottom: 16);
+    addTearDown(tester.view.resetPadding);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(back).bottom, lessThanOrEqualTo(344));
+    expect(tester.getRect(find.byKey(const ValueKey('game-player'))).left, greaterThanOrEqualTo(24));
+
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    tester.view.resetPadding();
+    tester.view.physicalSize = const Size(430, 840);
+    await tester.pumpAndSettle();
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final scroll = tester.widget<CustomScrollView>(library).controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('steam-1145360'));
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    final savedOffset = scroll.offset;
+    expect(savedOffset, greaterThan(0));
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(scroll.offset, savedOffset);
+  });
+
+  testWidgets('Desktop detail sheet keeps Back to Library visible on resize', (tester) async {
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    final game = find.byKey(const ValueKey('steam-1091500'));
+    await tester.ensureVisible(game);
+    await tester.tap(game);
+    await tester.pumpAndSettle();
+
+    final back = find.byKey(const ValueKey('game-back-to-library'));
+    expect(back.hitTestable(), findsOneWidget);
+    tester.view.physicalSize = const Size(520, 380);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(back.hitTestable(), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(back, findsNothing);
+    expect(game, findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
   testWidgets('Inline player obeys the stacked and side-by-side limits without cropping', (tester) async {
     final player = find.byKey(const ValueKey('game-player'));
