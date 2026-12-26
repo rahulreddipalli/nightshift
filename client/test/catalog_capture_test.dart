@@ -374,7 +374,8 @@ void main() {
             await capture('echo-$name-god-of-war');
           }
         }
-        expect(current[6].center.dx, closeTo(info.center.dx, .01));
+        // The footer is centered in the same column as the settings card.
+        expect(current[6].center.dx, closeTo(current[5].center.dx, .01));
         final favouriteButton =
             find.byKey(const ValueKey('game-detail-favourite'));
         final favourite = tester.getRect(favouriteButton);
