@@ -900,7 +900,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 8));
     expect((tester.getCenter(travellingCover) - destination.center).distance, lessThan(1));
     await tester.pump(const Duration(milliseconds: 122));
-    expect(tester.getRect(travellingCover).width, greaterThan(destination.width));
+    final flight = tester.getRect(travellingCover);
+    expect((flight.width - source.width) * (flight.width - destination.width), lessThan(0));
     await tester.pumpAndSettle();
     expect(tester.getRect(tileCover), source);
     await tester.tap(find.widgetWithText(FilterChip, 'Favourites'));
