@@ -28,6 +28,23 @@ void main() {
                 ByteData.sublistView(File(font).readAsBytesSync()))))
           .load();
     });
+    GameDetailLayout solve(Size size) => GameDetailLayout.solve(
+        size,
+        TextScaler.noScaling,
+        TextDirection.ltr,
+        const TextStyle(fontFamily: 'EchoValidation'));
+    final compact = solve(const Size(795, 350));
+    final reference = solve(const Size(1050, 462));
+    final larger = solve(const Size(1320, 580));
+    expect(compact.info.width / 795, greaterThan(reference.info.width / 1050));
+    expect(compact.metrics.portraitWidth, greaterThan(60));
+    expect(compact.metrics.title.fontSize, reference.metrics.title.fontSize);
+    expect(reference.player.height, closeTo(462, .01));
+    expect(larger.player.height, closeTo(580, .01));
+    expect(larger.metrics.title.fontSize, reference.metrics.title.fontSize);
+    expect(larger.metrics.portraitWidth,
+        closeTo(reference.metrics.portraitWidth, .01));
+    expect(larger.metrics.settingsHeight, reference.metrics.settingsHeight);
     for (final size in [
       const Size(1050, 462),
       const Size(850, 390),
@@ -35,8 +52,7 @@ void main() {
       const Size(1180, 620),
       const Size(320, 680),
     ]) {
-      final layout = GameDetailLayout.solve(size, TextScaler.noScaling,
-          TextDirection.ltr, const TextStyle(fontFamily: 'EchoValidation'));
+      final layout = solve(size);
       expect(layout.player.size.aspectRatio, closeTo(16 / 9, .001));
       if (size.width > size.height) {
         expect(layout.info.left, greaterThan(0));

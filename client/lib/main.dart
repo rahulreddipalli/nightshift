@@ -1839,7 +1839,7 @@ class _EchoScreenState extends State<EchoScreen>
         backgroundColor: raised,
         disabledBackgroundColor: surface,
         foregroundColor: accent,
-        minimumSize: const Size(0, 34),
+        minimumSize: const Size(0, 40),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         tapTargetSize: MaterialTapTargetSize.padded,
         visualDensity: VisualDensity.standard,
@@ -1895,7 +1895,7 @@ class _EchoScreenState extends State<EchoScreen>
         key: const ValueKey('game-stream-settings'),
         onTap: onTap,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: metrics.gap),
+          padding: EdgeInsets.symmetric(horizontal: metrics.settingsPadding),
           child: Row(children: [
             Expanded(child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1904,9 +1904,11 @@ class _EchoScreenState extends State<EchoScreen>
                 Text(quality?.dimensions ?? 'Stream quality unavailable', maxLines: 1,
                   softWrap: false, overflow: TextOverflow.ellipsis, style: metrics.small,
                   strutStyle: GameDetailMetrics.strut(metrics.small)),
+                SizedBox(height: metrics.settingsLineGap),
                 Text(quality?.videoQuality ?? '—', maxLines: 1, softWrap: false,
                   overflow: TextOverflow.ellipsis, style: metrics.small.copyWith(color: secondaryText),
                   strutStyle: GameDetailMetrics.strut(metrics.small)),
+                SizedBox(height: metrics.settingsLineGap),
                 Text('Edit game settings', maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: metrics.action.copyWith(color: accent), strutStyle: GameDetailMetrics.strut(metrics.action)),
               ],
@@ -1922,6 +1924,8 @@ class _EchoScreenState extends State<EchoScreen>
     final metadata = catalog.metadataFor(game);
     final developers = metadata?.developers.join(' · ') ?? '';
     final year = metadata?.releaseYear ?? '';
+    final credits = developers.isEmpty || year.isEmpty
+        ? '$developers$year' : '$developers\u00a0·\u00a0$year';
     final portrait = SizedBox(
       key: const ValueKey('game-detail-portrait'),
       width: metrics.portraitWidth, height: metrics.portraitHeight,
@@ -1944,19 +1948,13 @@ class _EchoScreenState extends State<EchoScreen>
         Text(catalog.titleFor(game), key: const ValueKey('game-detail-title'),
           maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: alignment,
           style: metrics.title, strutStyle: GameDetailMetrics.strut(metrics.title)),
-        if (developers.isNotEmpty || year.isNotEmpty)
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            if (developers.isNotEmpty)
-              Flexible(child: Text(developers, key: const ValueKey('game-detail-developer'),
-                maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alignment,
-                style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small))),
-            if (year.isNotEmpty)
-              Text(developers.isEmpty ? year : ' · $year', key: const ValueKey('game-detail-year'), maxLines: 1,
-                style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small)),
-          ]),
+        if (credits.isNotEmpty)
+          Text(credits, key: const ValueKey('game-detail-credits'),
+            maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alignment,
+            style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small)),
       ],
     );
-    final height = metrics.titleCardHeight;
+    final height = metrics.headerHeight;
     return SizedBox(
       key: const ValueKey('game-detail-header'),
       height: height,

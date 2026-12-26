@@ -382,8 +382,7 @@ void main() {
     final metadata = find.text(description);
     final bounds = tester.getRect(player);
     expect(bounds.size.aspectRatio, closeTo(16 / 9, .001));
-    expect(find.text('Studio'), findsOneWidget);
-    expect(find.text(' · 2020'), findsOneWidget);
+    expect(find.text('Studio\u00a0·\u00a02020'), findsOneWidget);
     expect(find.text('About this game'), findsNothing);
     expect(find.text('Long storefront text'), findsNothing);
     expect(metadata, findsNothing);

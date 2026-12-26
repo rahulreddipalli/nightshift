@@ -20,7 +20,7 @@ class GameDetailLayout {
   static GameDetailLayout solve(
       Size pane, TextScaler scaler, TextDirection direction, TextStyle base) {
     final shortEdge = pane.shortestSide;
-    final compact = (shortEdge / 412).clamp(.86, 1.18);
+    const landscapeScale = .98;
     final portraitScale = (shortEdge / 384).clamp(.84, 1.25);
     GameDetailMetrics metrics(double scale, {required bool side}) =>
         GameDetailMetrics(scale, scaler, direction, base,
@@ -28,31 +28,15 @@ class GameDetailLayout {
 
     GameDetailLayout? side;
     if (pane.width > pane.height) {
-      final density = ((shortEdge - 350) / 62).clamp(0.0, 1.0);
-      // Reserve a larger share in compact windows. Once 16:9 fills the height,
-      // the entire remaining width is available to the information panel.
-      final roomy = ((shortEdge - 462) / 160).clamp(0.0, 1.0);
-      final preferredWidth = pane.width * (.29 - .076 * density + .08 * roomy);
+      final sizing = metrics(landscapeScale, side: true);
+      // Short panes need width for the cover to sit beside the title. Keep the
+      // controls at the same scale and yield video width before reducing them.
+      final coverShortfall = math.max(0.0, 72 - sizing.coverAbove(pane.height));
+      final preferredWidth = sizing.minimumWidth + 2 * coverShortfall;
       final fullHeightRemainder = pane.width - pane.height * referenceAspect;
-      final lowerBound = math.max(preferredWidth, fullHeightRemainder);
-      final minimum = metrics(.82, side: true);
-      final panelWidth = math.max(lowerBound, minimum.minimumWidth);
-      if (panelWidth <= pane.width / 2 && minimum.height <= pane.height) {
-        var low = minimum.scale;
-        var high = compact;
-        var sizing = minimum;
-        for (var step = 0; step <= 12; step++) {
-          final candidate =
-              metrics(step == 0 ? high : (low + high) / 2, side: true);
-          if (candidate.minimumWidth <= panelWidth &&
-              candidate.height <= pane.height) {
-            sizing = candidate;
-            low = candidate.scale;
-            if (low == high) break;
-          } else {
-            high = candidate.scale;
-          }
-        }
+      final panelWidth = math.min(
+          pane.width / 2, math.max(preferredWidth, fullHeightRemainder));
+      if (panelWidth >= sizing.minimumWidth && sizing.height <= pane.height) {
         final playerColumn = pane.width - panelWidth;
         final videoWidth =
             math.min(playerColumn, pane.height * referenceAspect);
@@ -68,8 +52,9 @@ class GameDetailLayout {
     }
 
     final stackedWidth = math.min(720.0, pane.width);
-    final stackedMetrics =
-        metrics(portraitScale, side: pane.width > pane.height);
+    final isLandscape = pane.width > pane.height;
+    final stackedMetrics = metrics(isLandscape ? landscapeScale : portraitScale,
+        side: isLandscape);
     final stackedHeight = math.min(pane.width / referenceAspect,
         math.max(pane.height * .38, pane.height - stackedMetrics.height));
     final stackedVideoWidth = stackedHeight * referenceAspect;
@@ -115,7 +100,7 @@ class GameDetailMetrics {
     minimumWidth = 2 * padding +
         [
           titleMeasure,
-          qualityWidth + iconSize,
+          qualityWidth + iconSize + 2 * settingsPadding,
           measure('Back to Library', action).$1 + iconSize + gap,
           measure('Demo Origin · Sleeping', small).$1 + controlHeight,
         ].reduce(math.max);
@@ -152,13 +137,13 @@ class GameDetailMetrics {
           compact: false,
           portraitWidth: math.max(48, 52 * scale));
     }
-    final header = math.max(headerHeight, height - fixedHeight);
+    final header = (height - fixedHeight)
+        .clamp(headerHeight, maximumCoverWidth * 1.5 + gap + textHeight);
     final contentWidth = width - 2 * padding;
     final maxWidth = math.max(0.0, contentWidth);
-    final beside = math.min(
-        header / 1.5, math.max(0.0, contentWidth - titleMeasure - gap));
-    final above =
-        math.min(maxWidth, math.max(0.0, (header - gap - textHeight) / 1.5));
+    final beside = math.min(math.min(maximumCoverWidth, header / 1.5),
+        math.max(0.0, contentWidth - titleMeasure - gap));
+    final above = math.min(maxWidth, coverAbove(height));
     final useAbove = above > beside && above >= 32 * scale;
     return GameDetailMetrics(scale, scaler, direction, base,
         portraitAbove: useAbove,
@@ -169,30 +154,32 @@ class GameDetailMetrics {
 
   static StrutStyle strut(TextStyle style) =>
       StrutStyle.fromTextStyle(style, forceStrutHeight: true);
+  double get maximumCoverWidth => _availableCoverWidth(462).clamp(72.0, 110.0);
+  double coverAbove(double paneHeight) =>
+      _availableCoverWidth(paneHeight).clamp(0.0, maximumCoverWidth);
+  double _availableCoverWidth(double paneHeight) =>
+      (paneHeight - fixedHeight - gap - textHeight) / 1.5;
   double get padding => 11 * scale;
   double get gap => 8 * scale;
   double get iconSize => 21 * scale;
   double get portraitHeight => portraitWidth * 1.5;
   double get titleMeasure =>
       (compact ? 12.4 : 13.7) * scaler.scale(title.fontSize!);
-  double get textHeight => titleHeight + smallHeight;
+  double get textHeight => titleHeight + 2 * smallHeight;
   double get controlHeight => math.max(48.0, actionHeight + 16);
   double get originHeight => smallHeight + gap / 2;
-  double get titleCardHeight => compact
-      ? headerHeight + smallHeight
-      : math.max(portraitHeight, titleHeight + 2 * smallHeight);
-  double get buttonHeight => math.max(33 * scale, actionHeight + 12);
+  double get buttonHeight => math.max(40.0, actionHeight + 14);
+  double get settingsPadding => 12 * scale;
+  double get settingsLineGap => 2 * scale;
   double get settingsHeight =>
-      math.max(48.0, 2 * smallHeight + actionHeight + gap);
+      math.max(48.0, 2 * smallHeight + actionHeight + 2 * settingsLineGap + 16);
   double get fixedHeight =>
-      padding + gap + 2 + 3 * controlHeight + settingsHeight;
+      padding + 2 * gap + originHeight + 2 * controlHeight + settingsHeight;
   double get height => headerHeight + fixedHeight;
 
-  // The player solver keeps its original sizing budget. The visual sections
-  // use their own heights so styling does not recalibrate the video frame.
   double detailHeight({required bool showSettings, required bool showBack}) =>
       padding +
-      titleCardHeight +
+      headerHeight +
       gap +
       originHeight +
       controlHeight +

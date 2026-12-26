@@ -189,7 +189,15 @@ void main() {
         false
       ),
     ];
-    const gameIds = [1145360, 814380, 1245620, 1091500, 1295510, 1999770];
+    const gameIds = [
+      1145360,
+      814380,
+      1245620,
+      1091500,
+      1295510,
+      1999770,
+      1593500
+    ];
     final findPlayer = find.byKey(const ValueKey('game-player'));
     final titleFinder = find.byKey(const ValueKey('game-detail-title'));
     final rowFinder = find.byKey(const ValueKey('game-stream-settings'));
@@ -233,7 +241,7 @@ void main() {
         expect(paragraph.didExceedMaxLines, isFalse, reason: '$name / $id');
         final player = tester.getRect(findPlayer);
         expect(player.size.aspectRatio, closeTo(16 / 9, .001));
-        if (name == 'n6-412' || name == 'n6-462') {
+        if (name == 'n6-462') {
           final safeHeight = size.height - insets.top - insets.bottom;
           expect(player.height, closeTo(safeHeight, .01));
           expect(player.right, closeTo(insets.left + safeHeight * 16 / 9, .01));
@@ -245,6 +253,22 @@ void main() {
         expect(current[2].size.aspectRatio, closeTo(2 / 3, .001));
         final info =
             tester.getRect(find.byKey(const ValueKey('game-detail-info')));
+        if (name == 'n6-350' || name == 'narrow-fold-350') {
+          expect(info.width, greaterThan(270));
+          expect(current[2].width, greaterThan(60));
+        }
+        if (id == 1593500) {
+          final credits = find.byKey(const ValueKey('game-detail-credits'));
+          expect(tester.widget<Text>(credits).data,
+              'Santa Monica Studio · Jetpack Interactive\u00a0·\u00a02022');
+          expect(
+              tester.renderObject<RenderParagraph>(credits).didExceedMaxLines,
+              isFalse,
+              reason: name);
+          if (name == 'n6-350' || name == 'portrait-350') {
+            await capture('echo-$name-god-of-war');
+          }
+        }
         expect(current[6].center.dx, closeTo(info.center.dx, .01));
         final favouriteButton =
             find.byKey(const ValueKey('game-detail-favourite'));
@@ -269,7 +293,9 @@ void main() {
         if (sideBySide) {
           expect(current[6].left, greaterThanOrEqualTo(player.right));
           expect(current[5].bottom, lessThanOrEqualTo(current[6].top));
-          expect(current[6].top - current[5].bottom, lessThan(32));
+          if (size.height - insets.top - insets.bottom <= 462) {
+            expect(current[6].top - current[5].bottom, lessThan(32));
+          }
         }
         for (final text in find
             .descendant(of: rowFinder, matching: find.byType(Text))
