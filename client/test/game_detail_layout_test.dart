@@ -16,7 +16,7 @@ void main() {
     'The Witcher 3: Wild Hunt',
     'Sekiro™: Shadows Die Twice - GOTY Edition',
     'Atelier Ryza 3: Alchemist of the End & the Secret Key',
-    'DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition',
+    'DRAGON QUEST® XI S: Echoes of an Elusive Age™ - Definitive Edition',
   ];
 
   testWidgets(
@@ -35,7 +35,7 @@ void main() {
       const Size(1180, 620),
       const Size(320, 680),
     ]) {
-      final layout = GameDetailLayout.solve(size, 16 / 9, TextScaler.noScaling,
+      final layout = GameDetailLayout.solve(size, TextScaler.noScaling,
           TextDirection.ltr, const TextStyle(fontFamily: 'EchoValidation'));
       expect(layout.player.size.aspectRatio, closeTo(16 / 9, .001));
       if (size.width > size.height) {

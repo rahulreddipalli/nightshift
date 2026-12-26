@@ -246,14 +246,17 @@ class _PlayerLayers extends StatefulWidget {
 
 class _PlayerLayersState extends State<_PlayerLayers> {
   Widget? _lastVideo;
+  double? _lastVideoAspect;
 
   @override
   void didUpdateWidget(covariant _PlayerLayers oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.video == null && widget.artwork != null) {
+      if (oldWidget.video != null) _lastVideoAspect = oldWidget.aspectRatio;
       _lastVideo = oldWidget.video ?? _lastVideo;
     } else {
       _lastVideo = null;
+      _lastVideoAspect = null;
     }
   }
 
@@ -264,7 +267,9 @@ class _PlayerLayersState extends State<_PlayerLayers> {
     return Stack(fit: StackFit.expand, children: [
       if (video != null)
         Center(
-            child: AspectRatio(aspectRatio: widget.aspectRatio, child: video)),
+            child: AspectRatio(
+                aspectRatio: _lastVideoAspect ?? widget.aspectRatio,
+                child: video)),
       if (widget.artwork != null)
         IgnorePointer(
           child: AnimatedOpacity(
@@ -277,7 +282,10 @@ class _PlayerLayersState extends State<_PlayerLayers> {
                 ? null
                 : () {
                     if (widget.video == null && _lastVideo != null) {
-                      setState(() => _lastVideo = null);
+                      setState(() {
+                        _lastVideo = null;
+                        _lastVideoAspect = null;
+                      });
                     }
                   },
             child: widget.artwork,
@@ -470,6 +478,7 @@ class GameLaunchButton extends StatelessWidget {
     this.progress,
     this.closingAction = false,
     this.compactStyle,
+    this.visibleHeight,
   });
 
   final String label;
@@ -478,6 +487,7 @@ class GameLaunchButton extends StatelessWidget {
   final double? progress;
   final bool closingAction;
   final TextStyle? compactStyle;
+  final double? visibleHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -496,35 +506,57 @@ class GameLaunchButton extends StatelessWidget {
         style: FilledButton.styleFrom(
           padding: EdgeInsets.zero,
           disabledForegroundColor: Colors.white,
-          backgroundColor: closingAction ? colorScheme.errorContainer : null,
+          backgroundColor: visibleHeight != null
+              ? Colors.transparent
+              : closingAction
+                  ? colorScheme.errorContainer
+                  : null,
+          disabledBackgroundColor:
+              visibleHeight != null ? Colors.transparent : null,
           foregroundColor: closingAction ? colorScheme.onErrorContainer : null,
         ),
-        child: Stack(fit: StackFit.expand, children: [
-          if (connecting)
-            ExcludeSemantics(
-                child: LinearProgressIndicator(
-              minHeight: 1,
-              value: reduceMotion ? (progress ?? 0) : progress,
-              color: const Color(0xff43578e),
-              backgroundColor: const Color(0xff242d3f),
-              borderRadius: BorderRadius.zero,
-            )),
-          Center(
-              child: Semantics(
-            liveRegion: connecting,
-            child: Text(label,
-                textAlign: TextAlign.center,
-                style: (compactStyle ?? Theme.of(context).textTheme.labelLarge)
-                    ?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: onPressed == null
-                      ? Colors.white
-                      : closingAction
-                          ? colorScheme.onErrorContainer
-                          : colorScheme.onPrimary,
-                )),
-          )),
-        ]),
+        child: Center(
+          child: SizedBox(
+              height: visibleHeight ?? double.infinity,
+              width: double.infinity,
+              child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: ColoredBox(
+                      color: visibleHeight == null
+                          ? Colors.transparent
+                          : closingAction
+                              ? colorScheme.errorContainer
+                              : onPressed == null
+                                  ? colorScheme.surfaceContainerHighest
+                                  : colorScheme.primary,
+                      child: Stack(fit: StackFit.expand, children: [
+                        if (connecting)
+                          ExcludeSemantics(
+                              child: LinearProgressIndicator(
+                            minHeight: 1,
+                            value: reduceMotion ? (progress ?? 0) : progress,
+                            color: const Color(0xff43578e),
+                            backgroundColor: const Color(0xff242d3f),
+                            borderRadius: BorderRadius.zero,
+                          )),
+                        Center(
+                            child: Semantics(
+                          liveRegion: connecting,
+                          child: Text(label,
+                              textAlign: TextAlign.center,
+                              style: (compactStyle ??
+                                      Theme.of(context).textTheme.labelLarge)
+                                  ?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: onPressed == null
+                                    ? Colors.white
+                                    : closingAction
+                                        ? colorScheme.onErrorContainer
+                                        : colorScheme.onPrimary,
+                              )),
+                        )),
+                      ])))),
+        ),
       ),
     );
   }

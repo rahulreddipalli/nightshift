@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/catalog_cache.dart';
 import 'package:nightshift/demo.dart';
+import 'package:nightshift/demo_session.dart';
 import 'package:nightshift/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -19,6 +20,7 @@ void main() {
   const output = String.fromEnvironment('ECHO_CAPTURE_OUTPUT');
   const fontFile = String.fromEnvironment('ECHO_CAPTURE_FONT');
   const iconFile = String.fromEnvironment('ECHO_CAPTURE_ICONS');
+  const boldFile = String.fromEnvironment('ECHO_CAPTURE_BOLD');
   const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
   testWidgets('Capture phone, landscape and tablet catalog screens',
       skip: fixture.isEmpty ||
@@ -46,7 +48,9 @@ void main() {
     final font = File(fontFile).readAsBytesSync();
     await tester.runAsync(() async {
       await (FontLoader('Roboto')
-            ..addFont(Future.value(ByteData.sublistView(font))))
+            ..addFont(Future.value(ByteData.sublistView(font)))
+            ..addFont(Future.value(ByteData.sublistView(
+                boldFile.isEmpty ? font : File(boldFile).readAsBytesSync()))))
           .load();
       await (FontLoader('MaterialIcons')
             ..addFont(Future.value(
@@ -98,8 +102,169 @@ void main() {
     tester.view.physicalSize = const Size(430, 900);
     await capture('echo-settings-phone');
 
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final profiles = <(String, Size, FakeViewPadding, bool)>[
+      (
+        'phone-320',
+        const Size(320, 695),
+        const FakeViewPadding(top: 17, bottom: 16),
+        false
+      ),
+      (
+        'n6-350',
+        const Size(818, 374),
+        const FakeViewPadding(left: 12, right: 11, top: 24),
+        true
+      ),
+      (
+        'cover-320',
+        const Size(734, 344),
+        const FakeViewPadding(left: 12, right: 12, top: 24),
+        true
+      ),
+      (
+        'n6-412',
+        const Size(960, 436),
+        const FakeViewPadding(left: 12, right: 12, top: 24),
+        true
+      ),
+      (
+        'n6-462',
+        const Size(1076, 486),
+        const FakeViewPadding(left: 14, right: 12, top: 24),
+        true
+      ),
+      (
+        'narrow-fold-350',
+        const Size(758, 374),
+        const FakeViewPadding(left: 13, right: 10, top: 24),
+        true
+      ),
+      (
+        'phone-360',
+        const Size(804, 384),
+        const FakeViewPadding(left: 18, right: 6, top: 18, bottom: 6),
+        true
+      ),
+      (
+        'phone-384',
+        const Size(866, 408),
+        const FakeViewPadding(left: 7, right: 6, top: 24),
+        true
+      ),
+      (
+        'phone-412',
+        const Size(916, 436),
+        const FakeViewPadding(left: 14, right: 10, top: 24),
+        true
+      ),
+      (
+        'unfolded-520',
+        const Size(948, 544),
+        const FakeViewPadding(left: 13, right: 11, top: 24),
+        true
+      ),
+      (
+        'tablet-800',
+        const Size(1090, 824),
+        const FakeViewPadding(left: 10, right: 10, top: 24),
+        false
+      ),
+    ];
+    const gameIds = [1145360, 814380, 1245620, 1091500, 1295510, 1999770];
+    final findPlayer = find.byKey(const ValueKey('game-player'));
+    final titleFinder = find.byKey(const ValueKey('game-detail-title'));
+    final rowFinder = find.byKey(const ValueKey('game-stream-settings'));
+    final backFinder = find.byKey(const ValueKey('game-back-to-library'));
+    final keys = [
+      'game-player',
+      'game-detail-header',
+      'game-detail-portrait',
+      'game-detail-origin-row',
+      'game-launch-button',
+      'game-stream-settings',
+      'game-back-to-library',
+    ];
+    List<Rect> geometry() => [
+          for (final key in keys) tester.getRect(find.byKey(ValueKey(key))),
+        ];
+    final results = <Map<String, Object>>[];
+    addTearDown(tester.view.resetPadding);
+    for (final (name, size, insets, sideBySide) in profiles) {
+      tester.view.physicalSize = size;
+      tester.view.padding = insets;
+      List<Rect>? expected;
+      double? titleSize;
+      for (final id in gameIds) {
+        await tester.enterText(
+            find.byType(TextField).first,
+            switch (id) {
+              1295510 => 'DRAGON QUEST',
+              1999770 => 'Atelier Ryza',
+              814380 => 'Sekiro',
+              _ => steamFixtureTitles[id]!,
+            });
+        await tester.pumpAndSettle();
+        final tile = find.byKey(ValueKey('steam-$id'));
+        await Scrollable.ensureVisible(tester.element(tile), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$name / $id');
+        final paragraph = tester.renderObject<RenderParagraph>(titleFinder);
+        expect(paragraph.didExceedMaxLines, isFalse, reason: '$name / $id');
+        final player = tester.getRect(findPlayer);
+        expect(player.size.aspectRatio, closeTo(16 / 9, .001));
+        if (name == 'n6-412' || name == 'n6-462') {
+          final safeHeight = size.height - insets.top - insets.bottom;
+          expect(player.height, closeTo(safeHeight, .01));
+          expect(player.right, closeTo(insets.left + safeHeight * 16 / 9, .01));
+        }
+        final current = geometry();
+        final fontSize = tester.widget<Text>(titleFinder).style!.fontSize!;
+        expect(current, expected ??= current, reason: '$name / $id');
+        expect(fontSize, titleSize ??= fontSize);
+        expect(current[2].size.aspectRatio, closeTo(2 / 3, .001));
+        if (sideBySide) {
+          expect(current[6].left, greaterThanOrEqualTo(player.right));
+          expect(current[5].bottom, closeTo(current[6].top - 1, 1));
+        }
+        for (final text in find
+            .descendant(of: rowFinder, matching: find.byType(Text))
+            .evaluate()) {
+          expect(text.findRenderObject(), isA<RenderParagraph>());
+          expect(
+              (text.findRenderObject()! as RenderParagraph).didExceedMaxLines,
+              isFalse);
+        }
+        if (id == 1295510) {
+          await capture('echo-$name');
+          results.add({
+            'profile': name,
+            'usableWidth': size.width - insets.left - insets.right,
+            'usableHeight': size.height - insets.top - insets.bottom,
+            'panelWidth': tester
+                .getSize(find.byKey(const ValueKey('game-detail-info')))
+                .width,
+            'playerWidth': player.width,
+            'playerHeight': player.height,
+            'titleSp': fontSize,
+            'portraitWidth': current[2].width,
+            'portraitHeight': current[2].height,
+          });
+        }
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(backFinder, findsNothing);
+      }
+    }
+    File('$output/calibration.json')
+        .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(results));
+    tester.view.resetPadding();
     if (motionOutput.isNotEmpty) {
-      await tester.binding.handlePopRoute();
+      tester.view.physicalSize = const Size(430, 900);
+      await tester.enterText(find.byType(TextField).first, '');
       await tester.pumpAndSettle();
       var sequence = 0;
       Future<void> frame() async {

@@ -1800,7 +1800,7 @@ class _EchoScreenState extends State<EchoScreen>
             final format = (live ? demoSessionFormat : null) ?? snapshot.data;
             final fullscreen = live && demoFullscreen;
             final geometry = GameDetailLayout.solve(
-              inlinePane.size, live ? (format?.aspectRatio ?? 16 / 9) : 16 / 9,
+              inlinePane.size,
               MediaQuery.textScalerOf(context), Directionality.of(context),
               Theme.of(context).textTheme.bodyMedium!,
             );
@@ -1833,14 +1833,14 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
-  Widget backToLibraryButton(VoidCallback? onPressed, {TextStyle? style}) => Align(
+  Widget backToLibraryButton(VoidCallback? onPressed, {TextStyle? style, double? iconSize}) => Align(
     alignment: AlignmentDirectional.centerStart,
     child: Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 4),
+      padding: const EdgeInsetsDirectional.symmetric(horizontal: 8),
       child: TextButton.icon(
         key: const ValueKey('game-back-to-library'),
         onPressed: onPressed,
-        icon: const Icon(Icons.arrow_back_rounded),
+        icon: Icon(Icons.arrow_back_rounded, size: iconSize),
         label: Text('Back to Library', maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
       ),
     ),
@@ -1861,7 +1861,7 @@ class _EchoScreenState extends State<EchoScreen>
           gameSettingsRow(format, metrics, onTap: busy ? null : () => editDemoGame(game)),
       ]),
     );
-    return Column(children: [
+    return Column(key: const ValueKey('game-detail-info'), children: [
       Expanded(child: geometry.scroll
         ? SingleChildScrollView(key: PageStorageKey('game-details-${game.id}'), child: content)
         : Align(alignment: Alignment.topCenter, child: content)),
@@ -1870,7 +1870,7 @@ class _EchoScreenState extends State<EchoScreen>
           child: const Divider(height: 1)),
         SizedBox(height: metrics.controlHeight, child: backToLibraryButton(
           launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
-          style: metrics.action,
+          style: metrics.action, iconSize: metrics.iconSize,
         )),
       ],
     ]);
@@ -1898,7 +1898,7 @@ class _EchoScreenState extends State<EchoScreen>
               style: metrics.action.copyWith(color: accent), strutStyle: GameDetailMetrics.strut(metrics.action)),
           ],
         )),
-        const Icon(Icons.chevron_right, size: 24),
+        Icon(Icons.chevron_right, size: metrics.iconSize),
       ]),
     ),
   );
@@ -1950,7 +1950,7 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
-  Widget gameFavouriteButton(Game game) => StatefulBuilder(builder: (context, update) {
+  Widget gameFavouriteButton(Game game, {double? iconSize}) => StatefulBuilder(builder: (context, update) {
     final favourite = favourites.contains(game.id);
     return IconButton(
       tooltip: favourite ? 'Remove favourite' : 'Add favourite',
@@ -1959,7 +1959,7 @@ class _EchoScreenState extends State<EchoScreen>
         update(() {});
       },
       icon: Icon(favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-        color: favourite ? accent : null),
+        color: favourite ? accent : null, size: iconSize),
     );
   });
 
@@ -2008,7 +2008,7 @@ class _EchoScreenState extends State<EchoScreen>
             onTap: pending ? (cancelled ? null : closeLaunch) : () => unawaited(closeDemoGame()),
             child: statusText,
           )),
-          gameFavouriteButton(game),
+          gameFavouriteButton(game, iconSize: metrics.iconSize),
         ]),
       ),
       SizedBox(
@@ -2021,6 +2021,7 @@ class _EchoScreenState extends State<EchoScreen>
           progress: demo && pending ? (launchStep + 1) / 4 : null,
           closingAction: live && !disconnected,
           compactStyle: metrics.action,
+          visibleHeight: metrics.buttonHeight,
         ),
       ),
     ]);

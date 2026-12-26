@@ -15,12 +15,14 @@ const steamFixtureTitles = <int, String>{
   1086940: 'Baldur\'s Gate 3',
   570: 'Dota 2',
   730: 'Counter-Strike 2',
-  814380: 'Sekiro: Shadows Die Twice',
+  814380: 'Sekiro™: Shadows Die Twice - GOTY Edition',
   1145360: 'Hades',
   990080: 'Hogwarts Legacy',
   1593500: 'God of War',
   1551360: 'Forza Horizon 5',
   367520: 'Hollow Knight',
+  1295510: 'DRAGON QUEST® XI S: Echoes of an Elusive Age™ - Definitive Edition',
+  1999770: 'Atelier Ryza 3: Alchemist of the End & the Secret Key',
 };
 
 class MemoryCatalogCache implements CatalogCache {

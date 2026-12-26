@@ -53,6 +53,71 @@ void main() {
     expect(launchCover, findsNothing);
   }
 
+  for (final (id, query, width, height) in [
+    (1295510, 'DRAGON QUEST', 1440, 1080),
+    (1999770, 'Atelier Ryza', 1920, 1200),
+    (1295510, 'DRAGON QUEST', 1920, 1080),
+    (1999770, 'Atelier Ryza', 2520, 1080),
+  ]) {
+    testWidgets('Demo $id keeps its panel geometry with ${width}x$height gameplay', (tester) async {
+      SharedPreferences.setMockInitialValues({'echo.demo.game.steam-$id.resolution': '${width}x$height'});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(936, 412);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, query);
+      await tester.pumpAndSettle();
+      final tile = find.byKey(ValueKey('steam-$id'));
+      await Scrollable.ensureVisible(tester.element(tile), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      final player = find.byKey(const ValueKey('game-player'));
+      final launch = find.byKey(const ValueKey('game-launch-button'));
+      final settings = find.byKey(const ValueKey('game-stream-settings'));
+      final positions = [for (final target in [player, launch, settings]) tester.getRect(target)];
+      expect(positions.first.size.aspectRatio, closeTo(16 / 9, .001));
+      expect(find.text('$width × $height × 60Hz'), findsOneWidget);
+      await tester.tap(launch);
+      await tester.pump();
+      for (var step = 0; step < 6; step++) {
+        await tester.pump(const Duration(milliseconds: 750));
+      }
+      await finishInitialLaunch(tester);
+      final scene = find.byType(DemoScene);
+      final session = tester.element(scene);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(InlineGamePlayer.transitionDuration);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect([for (final target in [player, launch, settings]) tester.getRect(target)], positions);
+      final video = tester.getRect(scene);
+      expect(video.size.aspectRatio, closeTo(width / height, .002));
+      expect((video.center - positions.first.center).distance, lessThan(.01));
+      expect(positions.first.inflate(.01).intersect(video), video);
+      final controls = find.byKey(const ValueKey('preview-viewport-toggle'));
+      await tester.tapAt(video.center);
+      await tester.pump();
+      await tester.tap(controls);
+      await tester.pump();
+      await tester.pump(InlineGamePlayer.transitionDuration);
+      expect(tester.element(scene), same(session));
+      expect(launchCover, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(InlineGamePlayer.transitionDuration);
+      await tester.tap(launch);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(find.text('Launch'), findsOneWidget);
+      expect(scene, findsNothing);
+      expect(tester.getRect(player), positions.first);
+    });
+  }
+
   testWidgets('Launch stays inline until ready and Back preserves the session', (tester) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
@@ -821,9 +886,9 @@ void main() {
     final headerCover = find.descendant(of: page, matching: find.byType(GameCover));
     final destination = tester.getRect(headerCover);
     expect(destination.width / destination.height, closeTo(2 / 3, .001));
-    expect(tester.getTopLeft(find.descendant(of: page, matching: find.text('Cyberpunk 2077'))).dx,
-      greaterThan(destination.right));
-    expect(tester.getTopLeft(find.byTooltip('Add favourite')).dx, greaterThan(destination.right));
+    final title = tester.getRect(find.descendant(of: page, matching: find.text('Cyberpunk 2077')));
+    expect(title.intersect(destination).isEmpty, isTrue);
+    expect(tester.getTopLeft(find.byTooltip('Add favourite')).dy, greaterThan(destination.bottom));
     expect(find.text('Launch'), findsOneWidget);
     expect(find.byType(DemoScene), findsNothing);
     await tester.tap(find.byTooltip('Add favourite'));
