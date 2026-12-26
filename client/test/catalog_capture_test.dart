@@ -440,6 +440,17 @@ void main() {
               : selected.info.left >= selected.player.right - .01
                   ? 'side-by-side'
                   : 'stacked';
+          if (selected.settingsColumnWidth != null) {
+            final launch = find.byKey(const ValueKey('game-launch-button'));
+            Rect face(Finder button) => tester.getRect(
+                find.descendant(of: button, matching: find.byType(ClipRRect)));
+            final primary = face(launch);
+            final secondary = face(backFinder);
+            expect(primary.top, closeTo(secondary.top, .01));
+            expect(primary.height, closeTo(secondary.height, .01));
+            expect(secondary.width, closeTo(current[5].width, .01));
+            expect(secondary.top - current[5].bottom, closeTo(8, .01));
+          }
           expect(player.width, closeTo(selected.player.width, .01));
           expect(player.height, closeTo(selected.player.height, .01));
           if (usable.longestSide / usable.shortestSide <= 1.5) {

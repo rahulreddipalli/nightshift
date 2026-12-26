@@ -100,10 +100,7 @@ class GameDetailLayout {
             m.measure('Demo Origin · Sleeping', m.small).$1 + m.controlHeight);
     final infoWidth = math.min(pane.width, 720 + settingsWidth);
     if (infoWidth < leftMinimum + settingsWidth) return existing;
-    final required = math.max(
-      m.detailHeight(showSettings: false, showBack: false),
-      m.padding + m.settingsHeight + m.gap + m.controlHeight,
-    );
+    final required = m.twoColumnHeight;
     final videoWidth =
         math.min(pane.width, (pane.height - required) * referenceAspect);
     if (videoWidth <= 0) return existing;
@@ -224,6 +221,11 @@ class GameDetailMetrics {
   double get controlHeight => math.max(48.0, actionHeight + 16);
   double get originHeight => smallHeight + gap / 2;
   double get buttonHeight => math.max(40.0, actionHeight + 14);
+  // The visible button is centered inside a larger touch target.
+  double get twoColumnControlsGap => 8 - (controlHeight - buttonHeight) / 2;
+  double get twoColumnHeight => math.max(
+      detailHeight(showSettings: false, showBack: false),
+      padding + settingsHeight + twoColumnControlsGap + controlHeight);
   double get settingsPadding => 12 * scale;
   double get settingsLineGap => 2 * scale;
   double get settingsHeight =>

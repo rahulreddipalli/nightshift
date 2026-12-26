@@ -1901,33 +1901,49 @@ class _EchoScreenState extends State<EchoScreen>
     final showSettings = demo || embeddedStreaming;
     final showBack = !fullscreen;
     if (geometry.settingsColumnWidth case final width?) {
-      return Row(
+      final padding = EdgeInsets.fromLTRB(
+        metrics.padding, metrics.padding, metrics.padding, 0,
+      );
+      return Align(
         key: const ValueKey('game-detail-info'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: Padding(
-            padding: EdgeInsets.fromLTRB(metrics.padding, metrics.padding, metrics.padding, 0),
-            child: Column(children: [
-              gameTitleRow(game, metrics),
-              SizedBox(height: metrics.gap),
-              androidGameActions(game, metrics),
-            ]),
-          )),
-          SizedBox(width: width, child: Padding(
-            padding: EdgeInsets.fromLTRB(metrics.padding, metrics.padding, metrics.padding, 0),
-            child: Column(children: [
-              if (showSettings)
-                gameSettingsRow(format, metrics, onTap: busy ? null : () => editDemoGame(game)),
-              if (showBack) ...[
-                const Spacer(),
-                SizedBox(height: metrics.controlHeight, child: backToLibraryButton(
-                  launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
-                  style: metrics.action, iconSize: metrics.iconSize,
-                )),
-              ],
-            ]),
-          )),
-        ],
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          height: metrics.twoColumnHeight,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: Padding(
+                padding: padding,
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  gameTitleRow(game, metrics),
+                  SizedBox(height: metrics.gap),
+                  androidGameActions(game, metrics),
+                ]),
+              )),
+              SizedBox(width: width, child: Padding(
+                padding: padding,
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (showSettings) ...[
+                    gameSettingsRow(format, metrics, onTap: busy ? null : () => editDemoGame(game)),
+                    SizedBox(height: metrics.twoColumnControlsGap),
+                  ],
+                  if (showBack)
+                    SizedBox(height: metrics.controlHeight, child: GameLaunchButton(
+                      key: const ValueKey('game-back-to-library'),
+                      label: 'Back to Library',
+                      onPressed: launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
+                      compactStyle: metrics.action,
+                      visibleHeight: metrics.buttonHeight,
+                      leading: Icons.arrow_back_rounded,
+                      secondary: true,
+                    ))
+                  else
+                    SizedBox(height: metrics.controlHeight),
+                ]),
+              )),
+            ],
+          ),
+        ),
       );
     }
     final scroll = geometry.scroll ||

@@ -487,6 +487,7 @@ class GameLaunchButton extends StatelessWidget {
     this.compactStyle,
     this.visibleHeight,
     this.leading,
+    this.secondary = false,
   });
 
   final String label;
@@ -497,6 +498,7 @@ class GameLaunchButton extends StatelessWidget {
   final TextStyle? compactStyle;
   final double? visibleHeight;
   final IconData? leading;
+  final bool secondary;
 
   @override
   Widget build(BuildContext context) {
@@ -507,14 +509,16 @@ class GameLaunchButton extends StatelessWidget {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final labelColor = onPressed == null
         ? Colors.white
-        : closingAction
-            ? colorScheme.onErrorContainer
-            : colorScheme.onPrimary;
+        : secondary
+            ? accent
+            : closingAction
+                ? colorScheme.onErrorContainer
+                : colorScheme.onPrimary;
     return SizedBox(
       width: double.infinity,
       height: height,
       child: FilledButton(
-        autofocus: true,
+        autofocus: !secondary,
         onPressed: onPressed,
         clipBehavior: Clip.antiAlias,
         style: FilledButton.styleFrom(
@@ -538,11 +542,13 @@ class GameLaunchButton extends StatelessWidget {
                   child: ColoredBox(
                       color: visibleHeight == null
                           ? Colors.transparent
-                          : closingAction
-                              ? colorScheme.errorContainer
-                              : onPressed == null
-                                  ? colorScheme.surfaceContainerHighest
-                                  : colorScheme.primary,
+                          : secondary
+                              ? (onPressed == null ? surface : raised)
+                              : closingAction
+                                  ? colorScheme.errorContainer
+                                  : onPressed == null
+                                      ? colorScheme.surfaceContainerHighest
+                                      : colorScheme.primary,
                       child: Stack(fit: StackFit.expand, children: [
                         if (connecting)
                           ExcludeSemantics(

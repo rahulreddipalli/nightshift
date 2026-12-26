@@ -53,16 +53,17 @@ void main() {
     expect(launchCover, findsNothing);
   }
 
-  for (final (id, query, width, height) in [
-    (1295510, 'DRAGON QUEST', 1440, 1080),
-    (1999770, 'Atelier Ryza', 1920, 1200),
-    (1295510, 'DRAGON QUEST', 1920, 1080),
-    (1999770, 'Atelier Ryza', 2520, 1080),
+  for (final (id, query, width, height, viewport) in [
+    (1295510, 'DRAGON QUEST', 1440, 1080, const Size(936, 412)),
+    (1999770, 'Atelier Ryza', 1920, 1200, const Size(936, 412)),
+    (1295510, 'DRAGON QUEST', 1920, 1080, const Size(936, 412)),
+    (1999770, 'Atelier Ryza', 2520, 1080, const Size(936, 412)),
+    (1295510, 'DRAGON QUEST', 1440, 1080, const Size(1040, 800)),
   ]) {
-    testWidgets('Demo $id keeps its panel geometry with ${width}x$height gameplay', (tester) async {
+    testWidgets('Demo $id keeps its panel geometry with ${width}x$height gameplay at $viewport', (tester) async {
       SharedPreferences.setMockInitialValues({'echo.demo.game.steam-$id.resolution': '${width}x$height'});
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(936, 412);
+      tester.view.physicalSize = viewport;
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
@@ -77,7 +78,13 @@ void main() {
       final player = find.byKey(const ValueKey('game-player'));
       final launch = find.byKey(const ValueKey('game-launch-button'));
       final settings = find.byKey(const ValueKey('game-stream-settings'));
-      final positions = [for (final target in [player, launch, settings]) tester.getRect(target)];
+      final back = find.byKey(const ValueKey('game-back-to-library'));
+      final targets = [player, launch, settings, back];
+      final positions = [for (final target in targets) tester.getRect(target)];
+      if (viewport.width == 1040) {
+        expect(tester.widget<GameLaunchButton>(back).secondary, isTrue);
+        expect(positions[1].bottom, positions[3].bottom);
+      }
       expect(positions.first.size.aspectRatio, closeTo(16 / 9, .001));
       expect(find.text('$width × $height × 60Hz'), findsOneWidget);
       await tester.tap(launch);
@@ -95,7 +102,7 @@ void main() {
       await tester.pump(InlineGamePlayer.transitionDuration);
       await tester.pump(const Duration(milliseconds: 500));
       expect(spill, findsOneWidget);
-      expect([for (final target in [player, launch, settings]) tester.getRect(target)], positions);
+      expect([for (final target in targets) tester.getRect(target)], positions);
       final video = tester.getRect(scene);
       expect(video.size.aspectRatio, closeTo(width / height, .002));
       expect((video.center - positions.first.center).distance, lessThan(.01));
