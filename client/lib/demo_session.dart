@@ -479,6 +479,7 @@ class GameLaunchButton extends StatelessWidget {
     this.closingAction = false,
     this.compactStyle,
     this.visibleHeight,
+    this.leading,
   });
 
   final String label;
@@ -488,6 +489,7 @@ class GameLaunchButton extends StatelessWidget {
   final bool closingAction;
   final TextStyle? compactStyle;
   final double? visibleHeight;
+  final IconData? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -496,6 +498,11 @@ class GameLaunchButton extends StatelessWidget {
         ? math.max(48.0, MediaQuery.textScalerOf(context).scale(18) + 24)
         : double.infinity;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final labelColor = onPressed == null
+        ? Colors.white
+        : closingAction
+            ? colorScheme.onErrorContainer
+            : colorScheme.onPrimary;
     return SizedBox(
       width: double.infinity,
       height: height,
@@ -542,18 +549,25 @@ class GameLaunchButton extends StatelessWidget {
                         Center(
                             child: Semantics(
                           liveRegion: connecting,
-                          child: Text(label,
-                              textAlign: TextAlign.center,
-                              style: (compactStyle ??
-                                      Theme.of(context).textTheme.labelLarge)
-                                  ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: onPressed == null
-                                    ? Colors.white
-                                    : closingAction
-                                        ? colorScheme.onErrorContainer
-                                        : colorScheme.onPrimary,
-                              )),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (leading != null) ...[
+                              Icon(leading,
+                                  size: (compactStyle?.fontSize ?? 14) + 4,
+                                  color: labelColor),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                                child: Text(label,
+                                    textAlign: TextAlign.center,
+                                    style: (compactStyle ??
+                                            Theme.of(context)
+                                                .textTheme
+                                                .labelLarge)
+                                        ?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: labelColor,
+                                    ))),
+                          ]),
                         )),
                       ])))),
         ),

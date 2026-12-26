@@ -987,19 +987,16 @@ class _EchoScreenState extends State<EchoScreen>
                   portraitAbove: false, compact: false);
                 return Column(children: [
                   gameTitleRow(game, metrics),
-                  const Divider(height: 1),
-                  Row(children: [
-                    const Expanded(child: Text('Origin')),
-                    gameFavouriteButton(game),
-                  ]),
+                  SizedBox(height: metrics.gap),
+                  originDetailStatus(metrics, 'Origin · $status'),
                   SizedBox(width: double.infinity, child: launch),
+                  SizedBox(height: metrics.gap / 2),
                   if (demo || embeddedStreaming)
                     gameSettingsRow(demo ? demoStreamFormat(game) : null, metrics,
                       onTap: () {
                         if (closeOnAction && embeddedStreaming) onClose();
                         editDemoGame(game);
                       }),
-                  const Divider(height: 1),
                 ]);
               }),
             ]),
@@ -1833,16 +1830,22 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
-  Widget backToLibraryButton(VoidCallback? onPressed, {TextStyle? style, double? iconSize}) => Align(
-    alignment: AlignmentDirectional.centerStart,
-    child: Padding(
-      padding: const EdgeInsetsDirectional.symmetric(horizontal: 8),
-      child: TextButton.icon(
-        key: const ValueKey('game-back-to-library'),
-        onPressed: onPressed,
-        icon: Icon(Icons.arrow_back_rounded, size: iconSize),
-        label: Text('Back to Library', maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+  Widget backToLibraryButton(VoidCallback? onPressed, {TextStyle? style, double? iconSize}) => Center(
+    heightFactor: 1,
+    child: TextButton.icon(
+      key: const ValueKey('game-back-to-library'),
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        backgroundColor: raised,
+        disabledBackgroundColor: surface,
+        foregroundColor: accent,
+        minimumSize: const Size(0, 34),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
       ),
+      icon: Icon(Icons.arrow_back_rounded, size: iconSize),
+      label: Text('Back to Library', maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
     ),
   );
 
@@ -1850,24 +1853,28 @@ class _EchoScreenState extends State<EchoScreen>
     required bool fullscreen,
   }) {
     final metrics = geometry.metrics;
+    final showSettings = demo || embeddedStreaming;
+    final showBack = !fullscreen;
+    final scroll = geometry.scroll ||
+        metrics.detailHeight(showSettings: showSettings, showBack: showBack) > geometry.info.height + .01;
     final content = Padding(
       padding: EdgeInsets.fromLTRB(metrics.padding, metrics.padding, metrics.padding, 0),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         gameTitleRow(game, metrics),
         SizedBox(height: metrics.gap),
-        const Divider(height: 1),
         androidGameActions(game, metrics),
-        if (demo || embeddedStreaming)
+        if (showSettings) ...[
+          SizedBox(height: metrics.gap / 2),
           gameSettingsRow(format, metrics, onTap: busy ? null : () => editDemoGame(game)),
+        ],
       ]),
     );
     return Column(key: const ValueKey('game-detail-info'), children: [
-      Expanded(child: geometry.scroll
+      Expanded(child: scroll
         ? SingleChildScrollView(key: PageStorageKey('game-details-${game.id}'), child: content)
         : Align(alignment: Alignment.topCenter, child: content)),
-      if (!fullscreen) ...[
-        Padding(padding: EdgeInsets.symmetric(horizontal: metrics.padding),
-          child: const Divider(height: 1)),
+      if (showBack) ...[
+        SizedBox(height: metrics.gap / 2),
         SizedBox(height: metrics.controlHeight, child: backToLibraryButton(
           launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
           style: metrics.action, iconSize: metrics.iconSize,
@@ -1880,26 +1887,34 @@ class _EchoScreenState extends State<EchoScreen>
     required VoidCallback? onTap,
   }) => SizedBox(
     height: metrics.settingsHeight,
-    child: InkWell(
-      key: const ValueKey('game-stream-settings'),
-      onTap: onTap,
-      child: Row(children: [
-        Expanded(child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(quality?.dimensions ?? 'Stream quality unavailable', maxLines: 1,
-              softWrap: false, overflow: TextOverflow.ellipsis, style: metrics.small,
-              strutStyle: GameDetailMetrics.strut(metrics.small)),
-            Text(quality?.videoQuality ?? '—', maxLines: 1, softWrap: false,
-              overflow: TextOverflow.ellipsis, style: metrics.small.copyWith(color: secondaryText),
-              strutStyle: GameDetailMetrics.strut(metrics.small)),
-            Text('Edit game settings', maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: metrics.action.copyWith(color: accent), strutStyle: GameDetailMetrics.strut(metrics.action)),
-          ],
-        )),
-        Icon(Icons.chevron_right, size: metrics.iconSize),
-      ]),
+    child: Material(
+      color: surface,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('game-stream-settings'),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: metrics.gap),
+          child: Row(children: [
+            Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(quality?.dimensions ?? 'Stream quality unavailable', maxLines: 1,
+                  softWrap: false, overflow: TextOverflow.ellipsis, style: metrics.small,
+                  strutStyle: GameDetailMetrics.strut(metrics.small)),
+                Text(quality?.videoQuality ?? '—', maxLines: 1, softWrap: false,
+                  overflow: TextOverflow.ellipsis, style: metrics.small.copyWith(color: secondaryText),
+                  strutStyle: GameDetailMetrics.strut(metrics.small)),
+                Text('Edit game settings', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: metrics.action.copyWith(color: accent), strutStyle: GameDetailMetrics.strut(metrics.action)),
+              ],
+            )),
+            Icon(Icons.chevron_right, size: metrics.iconSize),
+          ]),
+        ),
+      ),
     ),
   );
 
@@ -1932,36 +1947,98 @@ class _EchoScreenState extends State<EchoScreen>
         if (developers.isNotEmpty || year.isNotEmpty)
           Row(mainAxisSize: MainAxisSize.min, children: [
             if (developers.isNotEmpty)
-              Flexible(child: Text(developers, maxLines: 1, overflow: TextOverflow.ellipsis,
+              Flexible(child: Text(developers, key: const ValueKey('game-detail-developer'),
+                maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alignment,
                 style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small))),
             if (year.isNotEmpty)
-              Text(developers.isEmpty ? year : ' · $year', maxLines: 1,
+              Text(developers.isEmpty ? year : ' · $year', key: const ValueKey('game-detail-year'), maxLines: 1,
                 style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small)),
           ]),
       ],
     );
+    final height = metrics.titleCardHeight;
     return SizedBox(
       key: const ValueKey('game-detail-header'),
-      height: metrics.headerHeight,
-      child: metrics.portraitAbove
-        ? Column(children: [portrait, SizedBox(height: metrics.gap),
-            Expanded(child: Center(child: text))])
-        : Row(children: [portrait, SizedBox(width: metrics.gap), Expanded(child: text)]),
+      height: height,
+      child: LayoutBuilder(builder: (context, limits) {
+        final target = limits.maxWidth.clamp(0.0, 48.0);
+        final portraitStart = metrics.portraitAbove
+            ? (limits.maxWidth - metrics.portraitWidth) / 2 : 0.0;
+        final portraitEnd = portraitStart + metrics.portraitWidth;
+        final buttonStart = (portraitEnd - target).clamp(0.0, limits.maxWidth - target);
+        final portraitTop = metrics.portraitAbove ? 0.0 : (height - metrics.portraitHeight) / 2;
+        return Stack(children: [
+          Positioned.fill(child: metrics.portraitAbove
+            ? Column(children: [portrait, SizedBox(height: metrics.gap),
+                Expanded(child: Center(child: text))])
+            : Row(children: [portrait, SizedBox(width: metrics.gap), Expanded(child: text)])),
+          PositionedDirectional(
+            start: buttonStart,
+            top: portraitTop,
+            width: target,
+            height: target,
+            child: gameFavouriteButton(game, endInset: target - (portraitEnd - buttonStart)),
+          ),
+        ]);
+      }),
     );
   }
 
-  Widget gameFavouriteButton(Game game, {double? iconSize}) => StatefulBuilder(builder: (context, update) {
+  Widget gameFavouriteButton(Game game, {required double endInset}) => StatefulBuilder(builder: (context, update) {
     final favourite = favourites.contains(game.id);
-    return IconButton(
-      tooltip: favourite ? 'Remove favourite' : 'Add favourite',
-      onPressed: () {
-        toggleFavorite(game);
-        update(() {});
-      },
-      icon: Icon(favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-        color: favourite ? accent : null, size: iconSize),
+    return Tooltip(
+      message: favourite ? 'Remove favourite' : 'Add favourite',
+      child: InkWell(
+        key: const ValueKey('game-detail-favourite'),
+        customBorder: const CircleBorder(),
+        onTap: () {
+          toggleFavorite(game);
+          update(() {});
+        },
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(top: 3, end: endInset + 3),
+          child: Align(
+            alignment: AlignmentDirectional.topEnd,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(color: Color(0xcc0d1018), shape: BoxShape.circle),
+              child: SizedBox.square(dimension: 24, child: Icon(
+                favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: favourite ? accent : Colors.white, size: 15,
+              )),
+            ),
+          ),
+        ),
+      ),
     );
   });
+
+  Widget originDetailStatus(GameDetailMetrics metrics, String text, {
+    bool error = false, bool connecting = false,
+    String? actionLabel, VoidCallback? action,
+  }) {
+    final indicator = error ? Theme.of(context).colorScheme.error
+        : connecting ? accent : status == 'Online' ? green : secondaryText;
+    return SizedBox(
+      key: const ValueKey('game-detail-origin-row'),
+      height: metrics.originHeight,
+      child: Row(children: [
+        Padding(
+          padding: EdgeInsetsDirectional.only(end: metrics.gap / 2),
+          child: ExcludeSemantics(child: Icon(Icons.circle, size: 6, color: indicator)),
+        ),
+        Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: metrics.small.copyWith(color: error ? indicator : secondaryText))),
+        if (actionLabel != null)
+          InkWell(
+            onTap: action,
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(start: metrics.gap),
+              child: Center(child: Text(actionLabel, style: metrics.small.copyWith(color: accent))),
+            ),
+          ),
+      ]),
+    );
+  }
 
   Widget androidGameActions(Game game, GameDetailMetrics metrics) {
     final live = demoSession?.id == game.id;
@@ -1989,27 +2066,12 @@ class _EchoScreenState extends State<EchoScreen>
             : status == 'Online' ? 'Origin online' : 'Origin · $status';
 
     final supplementalAction = pending && demo ? 'Cancel' : disconnected ? 'Close game' : null;
-    final statusText = Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(notice ?? originStatus, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: metrics.small.copyWith(color: notice == null ? secondaryText : Theme.of(context).colorScheme.error)),
-        if (supplementalAction != null)
-          Text(supplementalAction, style: metrics.small.copyWith(color: accent)),
-      ],
-    );
-
     return Column(children: [
-      SizedBox(
-        height: metrics.controlHeight,
-        child: Row(key: const ValueKey('game-detail-origin-row'), children: [
-          Expanded(child: supplementalAction == null ? statusText : InkWell(
-            onTap: pending ? (cancelled ? null : closeLaunch) : () => unawaited(closeDemoGame()),
-            child: statusText,
-          )),
-          gameFavouriteButton(game, iconSize: metrics.iconSize),
-        ]),
+      originDetailStatus(metrics, notice ?? originStatus,
+        error: notice != null,
+        connecting: pending,
+        actionLabel: supplementalAction,
+        action: pending ? (cancelled ? null : closeLaunch) : () => unawaited(closeDemoGame()),
       ),
       SizedBox(
         height: metrics.controlHeight,
@@ -2022,6 +2084,7 @@ class _EchoScreenState extends State<EchoScreen>
           closingAction: live && !disconnected,
           compactStyle: metrics.action,
           visibleHeight: metrics.buttonHeight,
+          leading: label == 'Launch' ? Icons.play_arrow_rounded : null,
         ),
       ),
     ]);

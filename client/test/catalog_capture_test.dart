@@ -117,6 +117,24 @@ void main() {
         true
       ),
       (
+        'portrait-350',
+        const Size(350, 788),
+        const FakeViewPadding(top: 24, bottom: 16),
+        false
+      ),
+      (
+        'portrait-412',
+        const Size(412, 936),
+        const FakeViewPadding(top: 24, bottom: 16),
+        false
+      ),
+      (
+        'portrait-462',
+        const Size(462, 1050),
+        const FakeViewPadding(top: 24, bottom: 16),
+        false
+      ),
+      (
         'cover-320',
         const Size(734, 344),
         const FakeViewPadding(left: 12, right: 12, top: 24),
@@ -225,9 +243,28 @@ void main() {
         expect(current, expected ??= current, reason: '$name / $id');
         expect(fontSize, titleSize ??= fontSize);
         expect(current[2].size.aspectRatio, closeTo(2 / 3, .001));
+        final info =
+            tester.getRect(find.byKey(const ValueKey('game-detail-info')));
+        expect(current[6].center.dx, closeTo(info.center.dx, .01));
+        final favourite =
+            tester.getRect(find.byKey(const ValueKey('game-detail-favourite')));
+        expect(favourite.width, closeTo(48, .01));
+        expect(favourite.height, closeTo(48, .01));
+        expect((favourite.topRight - current[2].topRight).distance, lessThan(.01));
+        expect(
+            find.descendant(
+                of: find.byKey(const ValueKey('game-detail-info')),
+                matching: find.byType(Divider)),
+            findsNothing);
+        if (size.width < size.height) {
+          expect(current[2].width, lessThan(65));
+          expect(
+              tester.getRect(titleFinder).left, greaterThan(current[2].right));
+        }
         if (sideBySide) {
           expect(current[6].left, greaterThanOrEqualTo(player.right));
-          expect(current[5].bottom, closeTo(current[6].top - 1, 1));
+          expect(current[5].bottom, lessThanOrEqualTo(current[6].top));
+          expect(current[6].top - current[5].bottom, lessThan(32));
         }
         for (final text in find
             .descendant(of: rowFinder, matching: find.byType(Text))
@@ -252,6 +289,13 @@ void main() {
             'portraitWidth': current[2].width,
             'portraitHeight': current[2].height,
           });
+        }
+        if (name == 'portrait-350' && id == 814380) {
+          await capture('echo-portrait-350-sekiro');
+        }
+        if (name == 'n6-412' && id == 1999770) {
+          await tester.tap(find.byKey(const ValueKey('game-detail-favourite')));
+          await capture('echo-n6-412-atelier');
         }
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();

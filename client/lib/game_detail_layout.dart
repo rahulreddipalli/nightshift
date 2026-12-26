@@ -146,6 +146,12 @@ class GameDetailMetrics {
   }
 
   GameDetailMetrics fitHeader(double width, double height) {
+    if (!compact) {
+      return GameDetailMetrics(scale, scaler, direction, base,
+          portraitAbove: false,
+          compact: false,
+          portraitWidth: math.max(48, 52 * scale));
+    }
     final header = math.max(headerHeight, height - fixedHeight);
     final contentWidth = width - 2 * padding;
     final maxWidth = math.max(0.0, contentWidth);
@@ -171,10 +177,25 @@ class GameDetailMetrics {
       (compact ? 12.4 : 13.7) * scaler.scale(title.fontSize!);
   double get textHeight => titleHeight + smallHeight;
   double get controlHeight => math.max(48.0, actionHeight + 16);
+  double get originHeight => smallHeight + gap / 2;
+  double get titleCardHeight => compact
+      ? headerHeight + smallHeight
+      : math.max(portraitHeight, titleHeight + 2 * smallHeight);
   double get buttonHeight => math.max(33 * scale, actionHeight + 12);
   double get settingsHeight =>
       math.max(48.0, 2 * smallHeight + actionHeight + gap);
   double get fixedHeight =>
       padding + gap + 2 + 3 * controlHeight + settingsHeight;
   double get height => headerHeight + fixedHeight;
+
+  // The player solver keeps its original sizing budget. The visual sections
+  // use their own heights so styling does not recalibrate the video frame.
+  double detailHeight({required bool showSettings, required bool showBack}) =>
+      padding +
+      titleCardHeight +
+      gap +
+      originHeight +
+      controlHeight +
+      (showSettings ? gap / 2 + settingsHeight : 0) +
+      (showBack ? gap / 2 + controlHeight : 0);
 }

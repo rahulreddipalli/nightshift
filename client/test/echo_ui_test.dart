@@ -412,7 +412,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getSize(portrait).aspectRatio, closeTo(2 / 3, .001));
       expect(tester.widget<Text>(find.byKey(const ValueKey('game-detail-title'))).maxLines, 3);
-      expect(find.descendant(of: origin, matching: find.byTooltip('Add favourite')), findsOneWidget);
+      expect(find.descendant(of: origin, matching: find.byTooltip('Add favourite')), findsNothing);
+      final favourite = find.byKey(const ValueKey('game-detail-favourite'));
+      expect(tester.getSize(favourite), const Size(48, 48));
+      expect((tester.getTopRight(favourite) - tester.getTopRight(portrait)).distance, lessThan(.01));
+      expect(tester.getSize(portrait).width, lessThan(66));
     }
 
     await openGame('Hades', '1145360');
@@ -888,7 +892,7 @@ void main() {
     expect(destination.width / destination.height, closeTo(2 / 3, .001));
     final title = tester.getRect(find.descendant(of: page, matching: find.text('Cyberpunk 2077')));
     expect(title.intersect(destination).isEmpty, isTrue);
-    expect(tester.getTopLeft(find.byTooltip('Add favourite')).dy, greaterThan(destination.bottom));
+    expect((tester.getTopRight(find.byTooltip('Add favourite')) - destination.topRight).distance, lessThan(.01));
     expect(find.text('Launch'), findsOneWidget);
     expect(find.byType(DemoScene), findsNothing);
     await tester.tap(find.byTooltip('Add favourite'));
