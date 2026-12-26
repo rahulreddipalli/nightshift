@@ -176,10 +176,6 @@ class _EchoScreenState extends State<EchoScreen>
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadDemoSettings());
     resolutionSettings.addListener(_resolutionChanged);
-    if (androidLayout) {
-      resolutionDisplaySubscription = const EventChannel('nightshift/resolution-display')
-          .receiveBroadcastStream().listen((_) => _measureResolutionDisplay(), onError: (Object _) {});
-    }
     search.addListener(() {
       if (!mounted) return;
       final active = search.text.trim().isNotEmpty;
@@ -387,6 +383,8 @@ class _EchoScreenState extends State<EchoScreen>
         libraryRecent = List.of(recent);
       });
       if (embedded) {
+        resolutionDisplaySubscription = const EventChannel('nightshift/resolution-display')
+            .receiveBroadcastStream().listen((_) => _measureResolutionDisplay(), onError: (Object _) {});
         nativeOriginSessionSubscription = watchNativeOriginSession().listen((session) {
           if (mounted) setState(() => nativeOriginSession = session);
         }, onError: (Object _) {

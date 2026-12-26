@@ -164,7 +164,7 @@ void main() {
     await tester.pumpAndSettle();
     final lastStop = find.byKey(const ValueKey('resolution-dot-6'));
     await tester.ensureVisible(lastStop);
-    await tester.tap(lastStop);
+    await tester.tapAt(tester.getCenter(lastStop));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
