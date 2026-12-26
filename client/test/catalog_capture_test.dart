@@ -21,6 +21,7 @@ void main() {
   const iconFile = String.fromEnvironment('ECHO_CAPTURE_ICONS');
   const boldFile = String.fromEnvironment('ECHO_CAPTURE_BOLD');
   const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
+  const materialCapture = bool.fromEnvironment('ECHO_CAPTURE_MATERIAL');
   testWidgets('Capture phone, landscape and tablet catalog screens',
       skip: fixture.isEmpty ||
           output.isEmpty ||
@@ -42,7 +43,12 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(stream, (call) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(stream, null));
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      if (materialCapture)
+        'echo.demo.game.steam-1091500.resolution': '1440x1080',
+      if (materialCapture)
+        'echo.demo.game.steam-1245620.resolution': '2520x1080',
+    });
     FlutterSecureStorage.setMockInitialValues({});
     final font = File(fontFile).readAsBytesSync();
     await tester.runAsync(() async {
@@ -77,6 +83,46 @@ void main() {
       });
     }
 
+    final bounds = <String, Map<String, List<List<double>>>>{};
+    void recordBounds(String name) {
+      final elements = <String, Finder>{
+        for (final key in [
+          'library-pane',
+          'origin-bubble',
+          'game-player',
+          'game-detail-info',
+          'game-detail-header',
+          'game-detail-portrait',
+          'game-detail-favourite',
+          'game-detail-origin-row',
+          'game-launch-button',
+          'game-stream-settings',
+          'game-back-to-library',
+        ])
+          key: find.byKey(ValueKey(key)),
+        'cards': find.byType(GameCard),
+        'fields': find.byType(TextField),
+        'bars': find.byType(AppBar),
+        'tiles': find.byType(ListTile),
+        'buttons': find.byType(FilledButton),
+        'sliders': find.byType(Slider),
+      };
+      bounds[name] = {
+        for (final entry in elements.entries)
+          entry.key: [
+            for (final element in entry.value.evaluate())
+              if (element.findRenderObject() case final RenderBox box
+                  when box.hasSize)
+                [
+                  box.localToGlobal(Offset.zero).dx,
+                  box.localToGlobal(Offset.zero).dy,
+                  box.size.width,
+                  box.size.height
+                ],
+          ],
+      };
+    }
+
     Future<void> capture(String name) async {
       for (var i = 0; i < 4; i++) {
         await tester.pumpAndSettle();
@@ -85,10 +131,23 @@ void main() {
         });
       }
       await tester.pump();
+      if (materialCapture) recordBounds(name);
       await writeFrame('$output/$name.png');
     }
 
     await capture('echo-library-phone');
+    if (materialCapture) {
+      final library = find.byKey(const PageStorageKey('android-library'));
+      final scroll = tester.widget<CustomScrollView>(library).controller!;
+      for (var frame = 0; frame <= 8; frame++) {
+        scroll.jumpTo(35.0 * frame);
+        await tester.pump(const Duration(milliseconds: 80));
+        await writeFrame('$output/echo-origin-scroll-$frame.png');
+      }
+      await capture('echo-library-scrolled');
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.widgetWithText(GameCard, 'Cyberpunk 2077'));
     await capture('echo-details-phone');
     tester.view.physicalSize = const Size(880, 420);
@@ -336,6 +395,61 @@ void main() {
     File('$output/calibration.json')
         .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(results));
     tester.view.resetPadding();
+    if (materialCapture) {
+      Future<void> step(int count, Duration delta) async {
+        for (var i = 0; i < count; i++) {
+          await tester.pump(delta);
+        }
+      }
+
+      tester.view.physicalSize = const Size(880, 420);
+      for (final (id, name) in [
+        (1091500, 'pillarbox'),
+        (1245620, 'letterbox')
+      ]) {
+        await tester.enterText(
+            find.byType(TextField).first, steamFixtureTitles[id]!);
+        await tester.pumpAndSettle();
+        final tile = find.byKey(ValueKey('steam-$id'));
+        await Scrollable.ensureVisible(tester.element(tile), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Launch'));
+        await step(90, const Duration(milliseconds: 50));
+        expect(
+            find.byKey(const ValueKey('initial-launch-cover')), findsNothing);
+        if (id == 1091500) {
+          recordBounds('echo-demo-fullscreen');
+          await writeFrame('$output/echo-demo-fullscreen.png');
+        }
+        await tester.binding.handlePopRoute();
+        await step(30, const Duration(milliseconds: 50));
+        recordBounds('echo-demo-$name');
+        await writeFrame('$output/echo-demo-$name.png');
+        if (id == 1091500) {
+          for (var frame = 0; frame < 12; frame++) {
+            await step(1, const Duration(milliseconds: 200));
+            await writeFrame(
+                '$output/echo-demo-motion-${frame.toString().padLeft(2, '0')}.png');
+          }
+        }
+        await tester.tap(find.text('Back to Library'));
+        await step(20, const Duration(milliseconds: 50));
+        if (id == 1091500) {
+          recordBounds('echo-library-active');
+          await writeFrame('$output/echo-library-active.png');
+        }
+        await tester
+            .tap(find.byTooltip('Open ${steamFixtureTitles[id]} details'));
+        await step(20, const Duration(milliseconds: 50));
+        await tester.tap(find.text('Close game'));
+        await step(20, const Duration(milliseconds: 50));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      File('$output/bounds.json').writeAsStringSync(jsonEncode(bounds));
+    }
     if (motionOutput.isNotEmpty) {
       tester.view.physicalSize = const Size(430, 900);
       await tester.enterText(find.byType(TextField).first, '');

@@ -86,12 +86,15 @@ void main() {
         await tester.pump(const Duration(milliseconds: 750));
       }
       await finishInitialLaunch(tester);
+      final spill = find.byKey(const ValueKey('ambient-spill'));
+      expect(spill, findsNothing);
       final scene = find.byType(DemoScene);
       final session = tester.element(scene);
       await tester.binding.handlePopRoute();
       await tester.pump();
       await tester.pump(InlineGamePlayer.transitionDuration);
       await tester.pump(const Duration(milliseconds: 500));
+      expect(spill, findsOneWidget);
       expect([for (final target in [player, launch, settings]) tester.getRect(target)], positions);
       final video = tester.getRect(scene);
       expect(video.size.aspectRatio, closeTo(width / height, .002));
@@ -104,6 +107,7 @@ void main() {
       await tester.pump();
       await tester.pump(InlineGamePlayer.transitionDuration);
       expect(tester.element(scene), same(session));
+      expect(spill, findsNothing);
       expect(launchCover, findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pump();

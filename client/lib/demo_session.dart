@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import 'android_layout.dart';
+import 'ambient_spill.dart';
 import 'artwork.dart';
+import 'echo_material.dart';
 import 'game_detail_layout.dart';
 import 'game_catalog.dart';
 import 'models.dart';
@@ -25,12 +27,10 @@ class DemoScene extends StatelessWidget {
           child: GameArtwork(game: game, asset: GameAsset.landscape),
           builder: (context, artwork) {
             final progress = motion.value;
-            final angle = progress * 2 * math.pi;
             return Stack(fit: StackFit.expand, children: [
               FractionalTranslation(
-                translation:
-                    Offset(0.027 * math.sin(angle), 0.018 * math.cos(angle)),
-                child: Transform.scale(scale: 1.12, child: artwork),
+                translation: demoArtDrift(progress),
+                child: Transform.scale(scale: demoArtZoom, child: artwork),
               ),
               CustomPaint(painter: _Atmosphere(progress, art)),
             ]);
@@ -461,8 +461,15 @@ class _RenderGamePage extends RenderBox
   }
 
   @override
-  void paint(PaintingContext context, Offset offset) =>
+  void paint(PaintingContext context, Offset offset) {
+    if (_expansion == 1) {
+      final player = lastChild!;
+      final data = player.parentData! as _GamePageParentData;
+      context.paintChild(player, offset + data.offset);
+    } else {
       defaultPaint(context, offset);
+    }
+  }
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
@@ -542,8 +549,8 @@ class GameLaunchButton extends StatelessWidget {
                               child: LinearProgressIndicator(
                             minHeight: 1,
                             value: reduceMotion ? (progress ?? 0) : progress,
-                            color: const Color(0xff43578e),
-                            backgroundColor: const Color(0xff242d3f),
+                            color: launchProgress,
+                            backgroundColor: launchTrack,
                             borderRadius: BorderRadius.zero,
                           )),
                         Center(

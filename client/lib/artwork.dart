@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'catalog_cache.dart';
@@ -32,12 +33,14 @@ class GameArtwork extends StatefulWidget {
     this.asset = GameAsset.landscape,
     this.fit = BoxFit.cover,
     this.screenshot,
+    this.onDisplayed,
   });
 
   final Game game;
   final GameAsset asset;
   final BoxFit fit;
   final String? screenshot;
+  final ValueChanged<Uint8List>? onDisplayed;
 
   @override
   State<GameArtwork> createState() => _GameArtworkState();
@@ -47,7 +50,23 @@ class _GameArtworkState extends State<GameArtwork> {
   GameCatalog? _catalog;
   int? _version;
   Future<CatalogEntry?>? _art;
-  ImageProvider? _hostArt;
+  MemoryImage? _hostArt;
+  Uint8List? _reportedArtwork, _pendingReport;
+
+  void _reportArtwork(Uint8List bytes) {
+    if (identical(bytes, _reportedArtwork) || identical(bytes, _pendingReport))
+      return;
+    _pendingReport = bytes;
+    final gameId = widget.game.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(bytes, _pendingReport)) return;
+      _pendingReport = null;
+      final onDisplayed = widget.onDisplayed;
+      if (onDisplayed == null || widget.game.id != gameId) return;
+      _reportedArtwork = bytes;
+      onDisplayed(bytes);
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -105,6 +124,12 @@ class _GameArtworkState extends State<GameArtwork> {
           image: ResizeImage(image, width: decodeWidth, allowUpscaling: false),
           fit: widget.fit,
           gaplessPlayback: true,
+          frameBuilder: widget.onDisplayed == null
+              ? null
+              : (_, child, frame, __) {
+                  if (frame != null) _reportArtwork(image.bytes);
+                  return child;
+                },
           errorBuilder: (_, error, stack) => const _ArtworkPlaceholder(),
         );
       },

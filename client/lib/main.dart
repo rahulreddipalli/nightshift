@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'android_layout.dart';
+import 'ambient_spill.dart';
+import 'echo_material.dart';
 import 'library_refresh.dart';
 import 'demo_settings.dart';
 import 'demo_session.dart';
@@ -19,14 +21,6 @@ import 'settings_view.dart';
 import 'resolution_fields.dart';
 
 void main() => runApp(const EchoApp());
-const ink = Color(0xff0d1018);
-const surface = Color(0xff171c28);
-const raised = Color(0xff202635);
-const edge = Color(0xff30384a);
-const accent = Color(0xffa4b9ff);
-const secondaryText = Color(0xffa0a8bd);
-const green = Color(0xff98e7bd);
-
 class EchoApp extends StatelessWidget {
   const EchoApp({super.key, this.catalog});
   final GameCatalog? catalog;
@@ -39,10 +33,21 @@ class EchoApp extends StatelessWidget {
       scaffoldBackgroundColor: ink,
       colorScheme: const ColorScheme.dark(
         primary: accent, onPrimary: ink, surface: surface,
-        secondary: green, onSurface: Color(0xfff0f2f9),
+        secondary: green, onSurface: Color(0xfff1f2f6),
         outline: edge, error: Color(0xffffa7a7),
+        surfaceContainerLow: surface,
+        surfaceContainer: surface,
+        surfaceContainerHigh: raised,
+        surfaceContainerHighest: raised,
+        errorContainer: closeActionColor,
+        onErrorContainer: closeActionText,
       ),
       dividerColor: edge,
+      appBarTheme: const AppBarTheme(backgroundColor: ink, surfaceTintColor: Colors.transparent),
+      cardTheme: const CardThemeData(color: surface, surfaceTintColor: Colors.transparent),
+      dialogTheme: const DialogThemeData(backgroundColor: panelMaterial, surfaceTintColor: Colors.transparent),
+      popupMenuTheme: const PopupMenuThemeData(color: panelMaterial, surfaceTintColor: Colors.transparent),
+      bottomSheetTheme: const BottomSheetThemeData(backgroundColor: panelMaterial, surfaceTintColor: Colors.transparent),
       inputDecorationTheme: InputDecorationTheme(
         filled: true, fillColor: surface, contentPadding: const EdgeInsets.symmetric(vertical: 15, horizontal: 15),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: edge)),
@@ -128,6 +133,8 @@ class _EchoScreenState extends State<EchoScreen>
   StreamSubscription<NativeOriginSession?>? nativeOriginSessionSubscription;
   StreamFormat? demoSessionFormat;
   bool demoFullscreen = false;
+  bool materialsActive = true;
+  final displayedArtwork = ValueNotifier<DisplayedArtwork?>(null);
   Rect? cinematicSource;
   bool cinematicFromPreview = false;
   late final cinematic = AnimationController(vsync: this, value: 1);
@@ -211,6 +218,7 @@ class _EchoScreenState extends State<EchoScreen>
     cinematic.dispose();
     gamePageAnimation.dispose();
     demoMotion.dispose();
+    displayedArtwork.dispose();
     libraryScroll.dispose();
     for (final node in gameFocus.values) {
       node.dispose();
@@ -223,8 +231,11 @@ class _EchoScreenState extends State<EchoScreen>
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!mounted || !loaded) return;
-    if (state == AppLifecycleState.resumed) {
+    if (!mounted) return;
+    final active = state == AppLifecycleState.resumed;
+    if (materialsActive != active) setState(() => materialsActive = active);
+    if (!loaded) return;
+    if (active) {
       if (detailGameId == null && !demoFullscreen) restoreGameFocus();
       if (page == EchoPage.origin && embeddedStreaming && !demo) unawaited(beginDiscovery());
       if (!busy && !demo) unawaited(sync());
@@ -941,7 +952,7 @@ class _EchoScreenState extends State<EchoScreen>
       context: context,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 620),
-      backgroundColor: surface,
+      backgroundColor: panelMaterial,
       builder: (context) => SafeArea(child: ListenableBuilder(
         listenable: catalog,
         builder: (context, _) => gameDetails(
@@ -979,13 +990,18 @@ class _EchoScreenState extends State<EchoScreen>
                 color: edge, borderRadius: BorderRadius.circular(3)))),
               const SizedBox(height: 12),
               ClipRRect(borderRadius: BorderRadius.circular(14),
-                child: AspectRatio(aspectRatio: 16 / 9, child: GameArtwork(game: game))),
+                child: AspectRatio(aspectRatio: 16 / 9, child: GameArtwork(game: game,
+                  onDisplayed: (bytes) => displayedArtwork.value = (gameId: game.id, bytes: bytes)))),
               const SizedBox(height: 12),
               Builder(builder: (context) {
                 final metrics = GameDetailMetrics(1, MediaQuery.textScalerOf(context),
                   Directionality.of(context), Theme.of(context).textTheme.bodyMedium!,
                   portraitAbove: false, compact: false);
-                return Column(children: [
+                return AmbientSpill(
+                  gameId: game.id, artwork: displayedArtwork, enabled: !demoFullscreen,
+                  horizontal: false, trailing: true, playerSize: const Size(16, 9),
+                  videoAspect: 16 / 9,
+                  child: Column(children: [
                   gameTitleRow(game, metrics),
                   SizedBox(height: metrics.gap),
                   originDetailStatus(metrics, 'Origin · $status'),
@@ -997,7 +1013,7 @@ class _EchoScreenState extends State<EchoScreen>
                         if (closeOnAction && embeddedStreaming) onClose();
                         editDemoGame(game);
                       }),
-                ]);
+                ]));
               }),
             ]),
           )),
@@ -1028,7 +1044,7 @@ class _EchoScreenState extends State<EchoScreen>
         },
         child: Scaffold(
         body: SafeArea(child: Stack(key: desktopViewportKey, children: [
-          ExcludeFocus(
+          Offstage(offstage: demoFullscreen, child: ExcludeFocus(
             excluding: launching != null || demoFullscreen,
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (desktop) Sidebar(selected: page, demo: demo, status: status, onNavigate: navigate),
@@ -1048,7 +1064,7 @@ class _EchoScreenState extends State<EchoScreen>
                 EchoPage.settings => settingsBody(),
               }),
             ])),
-          ])),
+          ]))),
           if (launching != null) Positioned.fill(child: Actions(
             actions: <Type, Action<Intent>>{
               DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { closeLaunch(); return null; }),
@@ -1131,7 +1147,7 @@ class _EchoScreenState extends State<EchoScreen>
           Positioned.fromRect(
             key: const ValueKey('library-pane'),
             rect: window.primary,
-            child: IgnorePointer(ignoring: covered, child: ExcludeSemantics(excluding: covered, child: ExcludeFocus(
+            child: Offstage(offstage: demoFullscreen, child: IgnorePointer(ignoring: covered, child: ExcludeSemantics(excluding: covered, child: ExcludeFocus(
               excluding: covered,
               child: loaded
                   ? LibraryRefresh(
@@ -1140,7 +1156,7 @@ class _EchoScreenState extends State<EchoScreen>
                         floatingOriginPadding: region == window.primary ? originCardHeight + originCardBottom : 0),
                     )
                   : const Center(child: CircularProgressIndicator()),
-            ))),
+            )))),
           ),
           if (loaded)
             Positioned.fill(
@@ -1392,12 +1408,15 @@ class _EchoScreenState extends State<EchoScreen>
             rect: bounds,
             child: Material(
               key: const ValueKey('origin-bubble'),
-              color: Color.lerp(surface, ink, progress),
+              color: Colors.transparent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(androidBubbleRadius),
               ),
               clipBehavior: Clip.antiAlias,
               child: Stack(fit: StackFit.expand, children: [
+                Positioned.fill(child: OriginMaterial(
+                  progress: progress, active: materialsActive && !demoFullscreen,
+                )),
                 if (progress < .5) ExcludeSemantics(excluding: expanded, child: IgnorePointer(
                   ignoring: expanded,
                   child: Opacity(opacity: 1 - 2 * progress,
@@ -1796,6 +1815,7 @@ class _EchoScreenState extends State<EchoScreen>
           builder: (context, snapshot) {
             final format = (live ? demoSessionFormat : null) ?? snapshot.data;
             final fullscreen = live && demoFullscreen;
+            final spillActive = materialsActive && !fullscreen && !settingsOpen && initialLaunchPhase == null;
             final geometry = GameDetailLayout.solve(
               inlinePane.size,
               MediaQuery.textScalerOf(context), Directionality.of(context),
@@ -1804,7 +1824,11 @@ class _EchoScreenState extends State<EchoScreen>
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: live && demoFullscreen,
-              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.contain),
+              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.contain,
+                onDisplayed: spillActive ? (bytes) {
+                  displayedArtwork.value = (gameId: game.id, bytes: bytes);
+                } : null,
+              ),
               video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
               controls: live && !demoDisconnected ? PreviewControls(
                 aspectRatio: format?.aspectRatio ?? 16 / 9,
@@ -1812,7 +1836,19 @@ class _EchoScreenState extends State<EchoScreen>
                 onToggle: fullscreen ? minimizeDemoSession : openInlineFullscreen,
               ) : null,
               detailLayout: geometry,
-              details: androidGameDetails(game, format, geometry, fullscreen: fullscreen),
+              details: AmbientSpill(
+                key: ValueKey('ambient-${game.id}'),
+                gameId: game.id,
+                artwork: displayedArtwork,
+                enabled: spillActive,
+                horizontal: geometry.info.left >= geometry.player.right - .01 ||
+                    geometry.info.right <= geometry.player.left + .01,
+                trailing: geometry.info.center.dx >= geometry.player.center.dx - .01,
+                playerSize: geometry.player.size,
+                videoAspect: format?.aspectRatio ?? 16 / 9,
+                demoMotion: live && !demoDisconnected ? demoMotion : null,
+                child: androidGameDetails(game, format, geometry, fullscreen: fullscreen),
+              ),
               keepArtworkSize: true,
               inlinePane: inlinePane,
               artworkBoundsKey: inlineArtworkKey,
@@ -1998,7 +2034,7 @@ class _EchoScreenState extends State<EchoScreen>
           child: Align(
             alignment: AlignmentDirectional.topEnd,
             child: DecoratedBox(
-              decoration: const BoxDecoration(color: Color(0xcc0d1018), shape: BoxShape.circle),
+              decoration: const BoxDecoration(color: artworkControl, shape: BoxShape.circle),
               child: SizedBox.square(dimension: 24, child: Icon(
                 favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                 color: favourite ? accent : Colors.white, size: 15,
@@ -2473,7 +2509,7 @@ class Sidebar extends StatelessWidget {
   const Sidebar({super.key, required this.selected, required this.demo, required this.status, required this.onNavigate});
   @override
   Widget build(BuildContext context) => Container(width: 216,
-    decoration: const BoxDecoration(color: Color(0xff11151f), border: Border(right: BorderSide(color: edge))),
+    decoration: const BoxDecoration(color: surface, border: Border(right: BorderSide(color: edge))),
     padding: const EdgeInsets.all(20),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const EchoBrand(),
