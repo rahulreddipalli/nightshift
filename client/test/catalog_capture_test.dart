@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/catalog_cache.dart';
 import 'package:nightshift/demo.dart';
+import 'package:nightshift/game_detail_layout.dart';
 import 'package:nightshift/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,6 +22,7 @@ void main() {
   const iconFile = String.fromEnvironment('ECHO_CAPTURE_ICONS');
   const boldFile = String.fromEnvironment('ECHO_CAPTURE_BOLD');
   const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
+  const originCapture = bool.fromEnvironment('ECHO_CAPTURE_ORIGIN');
   const materialCapture = bool.fromEnvironment('ECHO_CAPTURE_MATERIAL');
   testWidgets('Capture phone, landscape and tablet catalog screens',
       skip: fixture.isEmpty ||
@@ -136,6 +138,38 @@ void main() {
     }
 
     await capture('echo-library-phone');
+    if (originCapture) {
+      final origin = find.byKey(const ValueKey('origin-transition-clip'));
+      final radius = tester.widget<ClipRRect>(origin).borderRadius;
+      Future<void> originFrame(String name) async {
+        expect(tester.widget<ClipRRect>(origin).borderRadius, radius);
+        await writeFrame('$output/origin-$name.png');
+      }
+
+      await originFrame('idle');
+      final touch =
+          await tester.startGesture(tester.getCenter(find.text('Demo Origin')));
+      await tester.pump(const Duration(milliseconds: 35));
+      await originFrame('pressed');
+      await tester.pump(const Duration(milliseconds: 550));
+      await originFrame('held');
+      await touch.cancel();
+      await tester.pump(const Duration(milliseconds: 100));
+      await originFrame('cancelled');
+      await tester.tap(find.text('Demo Origin'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 42));
+      await originFrame('expanding');
+      await tester.pump(const Duration(milliseconds: 85));
+      await originFrame('midpoint');
+      await tester.pumpAndSettle();
+      await originFrame('expanded');
+      await tester.tap(find.byTooltip('Back to library'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      await originFrame('collapsing');
+      await tester.pumpAndSettle();
+    }
     if (materialCapture) {
       final library = find.byKey(const PageStorageKey('android-library'));
       final scroll = tester.widget<CustomScrollView>(library).controller!;
@@ -163,6 +197,18 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final profiles = <(String, Size, FakeViewPadding, bool)>[
+      (
+        'unfolded-portrait',
+        const Size(800, 849),
+        const FakeViewPadding(top: 24, bottom: 20),
+        false
+      ),
+      (
+        'unfolded-landscape',
+        const Size(980, 800),
+        const FakeViewPadding(left: 14, right: 12, top: 24),
+        false
+      ),
       (
         'phone-320',
         const Size(320, 695),
@@ -345,7 +391,7 @@ void main() {
                 matching: find.byType(Divider)),
             findsNothing);
         if (size.width < size.height) {
-          expect(current[2].width, lessThan(65));
+          expect(current[2].width, lessThanOrEqualTo(65));
           expect(
               tester.getRect(titleFinder).left, greaterThan(current[2].right));
         }
@@ -366,6 +412,43 @@ void main() {
         }
         if (id == 1295510) {
           await capture('echo-$name');
+          final usable = Size(size.width - insets.left - insets.right,
+              size.height - insets.top - insets.bottom);
+          final context = tester.element(titleFinder);
+          final candidates = <String, Map<String, Object>>{};
+          final selected = GameDetailLayout.solve(
+              usable,
+              MediaQuery.textScalerOf(context),
+              Directionality.of(context),
+              Theme.of(context).textTheme.bodyMedium!,
+              onCandidate: (type, layout) {
+            final valid = !layout.scroll &&
+                layout.info.width >= layout.metrics.minimumWidth;
+            candidates[type] = {
+              'width': layout.player.width,
+              'height': layout.player.height,
+              'area': layout.player.width * layout.player.height,
+              'valid': valid,
+              if (!valid)
+                'constraint':
+                    layout.scroll ? 'requires scrolling' : 'information width',
+            };
+          });
+          final selectedMode = selected.settingsColumnWidth != null
+              ? 'two-column'
+              : selected.info.left >= selected.player.right - .01
+                  ? 'side-by-side'
+                  : 'stacked';
+          expect(player.width, closeTo(selected.player.width, .01));
+          expect(player.height, closeTo(selected.player.height, .01));
+          if (usable.longestSide / usable.shortestSide <= 1.5) {
+            for (final candidate
+                in candidates.values.where((item) => item['valid'] == true)) {
+              expect(
+                  (candidate['area']! as double) - player.width * player.height,
+                  lessThanOrEqualTo(1.01));
+            }
+          }
           results.add({
             'profile': name,
             'usableWidth': size.width - insets.left - insets.right,
@@ -378,6 +461,8 @@ void main() {
             'titleSp': fontSize,
             'portraitWidth': current[2].width,
             'portraitHeight': current[2].height,
+            'selected': selectedMode,
+            'candidates': candidates,
           });
         }
         if (name == 'portrait-350' && id == 814380) {

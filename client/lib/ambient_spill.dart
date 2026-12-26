@@ -134,12 +134,17 @@ class AmbientSpill extends StatefulWidget {
     required this.videoAspect,
     required this.child,
     this.demoMotion,
+    this.playerRect,
+    this.bleedLeft = 0,
+    this.bleedRight = 0,
   });
 
   final String gameId;
   final ValueListenable<DisplayedArtwork?> artwork;
   final bool enabled, horizontal, trailing;
   final Size playerSize;
+  final Rect? playerRect;
+  final double bleedLeft, bleedRight;
   final double videoAspect;
   final Animation<double>? demoMotion;
   final Widget child;
@@ -305,16 +310,23 @@ class _AmbientSpillState extends State<AmbientSpill>
   @override
   Widget build(BuildContext context) => Stack(
         fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
         children: [
           if (_enabled)
-            Positioned.fill(
+            Positioned(
+              top: 0,
+              bottom: 0,
+              left: -widget.bleedLeft,
+              right: -widget.bleedRight,
               child: IgnorePointer(
                 child: RepaintBoundary(
                   child: CustomPaint(
                     key: const ValueKey('ambient-spill'),
                     painter: _SpillPainter(_animation, _current,
                         horizontal: widget.horizontal,
-                        trailing: widget.trailing),
+                        trailing: widget.trailing,
+                        playerRect: widget.playerRect,
+                        contentAspect: _contentAspect),
                   ),
                 ),
               ),
@@ -322,20 +334,37 @@ class _AmbientSpillState extends State<AmbientSpill>
           widget.child,
         ],
       );
+
+  double? _contentAspect() => widget.demoMotion == null
+      ? _artwork?.size.aspectRatio
+      : widget.videoAspect;
 }
 
 class _SpillPainter extends CustomPainter {
   _SpillPainter(Animation<double> animation, this.colors,
-      {required this.horizontal, required this.trailing})
+      {required this.horizontal,
+      required this.trailing,
+      required this.playerRect,
+      required this.contentAspect})
       : super(repaint: animation);
 
   final List<Color> Function() colors;
   final bool horizontal, trailing;
+  final Rect? playerRect;
+  final double? Function() contentAspect;
 
   @override
   void paint(Canvas canvas, Size size) {
     final colors = this.colors();
     final rect = Offset.zero & size;
+    final frame = playerRect;
+    final aspect = contentAspect();
+    final content = frame == null || aspect == null
+        ? rect
+        : Alignment.center.inscribe(
+            applyBoxFit(BoxFit.contain, Size(aspect, 1), frame.size)
+                .destination,
+            frame);
     final paint = Paint();
     for (var index = 0; index < colors.length; index++) {
       final color = colors[index];
@@ -343,12 +372,21 @@ class _SpillPainter extends CustomPainter {
       final region = (index + .5) / colors.length;
       final edge = trailing ? 0.0 : 1.0;
       final center = horizontal
-          ? Offset(size.width * edge, size.height * region)
-          : Offset(size.width * region, size.height * edge);
+          ? Offset(
+              frame == null
+                  ? size.width * edge
+                  : (trailing ? content.right : content.left),
+              content.top + content.height * region)
+          : Offset(
+              content.left + content.width * region,
+              frame == null
+                  ? size.height * edge
+                  : (trailing ? content.bottom : content.top));
       final radiusX =
-          horizontal ? math.min(255.0, size.width * .82) : size.width * .33;
-      final radiusY =
-          horizontal ? size.height * .32 : math.min(300.0, size.height * .63);
+          horizontal ? math.min(255.0, size.width * .82) : content.width * .33;
+      final radiusY = horizontal
+          ? content.height * .32
+          : math.min(300.0, size.height * .63);
       if (radiusX <= 0 || radiusY <= 0) return;
       canvas.save();
       canvas.clipRect(rect);
@@ -370,8 +408,5 @@ class _SpillPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SpillPainter oldDelegate) =>
-      horizontal != oldDelegate.horizontal ||
-      trailing != oldDelegate.trailing ||
-      colors != oldDelegate.colors;
+  bool shouldRepaint(_SpillPainter oldDelegate) => true;
 }

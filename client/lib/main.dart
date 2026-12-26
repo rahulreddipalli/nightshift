@@ -1406,7 +1406,10 @@ class _EchoScreenState extends State<EchoScreen>
           )),
           Positioned.fromRect(
             rect: bounds,
-            child: Material(
+            child: ClipRRect(
+              key: const ValueKey('origin-transition-clip'),
+              borderRadius: BorderRadius.circular(androidBubbleRadius),
+              child: Material(
               key: const ValueKey('origin-bubble'),
               color: Colors.transparent,
               shape: RoundedRectangleBorder(
@@ -1439,6 +1442,7 @@ class _EchoScreenState extends State<EchoScreen>
                   ])),
                 ),
               ]),
+            ),
             ),
           ),
         ]);
@@ -1821,6 +1825,9 @@ class _EchoScreenState extends State<EchoScreen>
               MediaQuery.textScalerOf(context), Directionality.of(context),
               Theme.of(context).textTheme.bodyMedium!,
             );
+            final beside = geometry.info.left >= geometry.player.right - .01 ||
+                geometry.info.right <= geometry.player.left + .01;
+            final paintLeft = beside ? geometry.info.left : 0.0;
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: live && demoFullscreen,
@@ -1841,10 +1848,12 @@ class _EchoScreenState extends State<EchoScreen>
                 gameId: game.id,
                 artwork: displayedArtwork,
                 enabled: spillActive,
-                horizontal: geometry.info.left >= geometry.player.right - .01 ||
-                    geometry.info.right <= geometry.player.left + .01,
+                horizontal: beside,
                 trailing: geometry.info.center.dx >= geometry.player.center.dx - .01,
                 playerSize: geometry.player.size,
+                playerRect: geometry.player.shift(Offset(-paintLeft, -geometry.info.top)),
+                bleedLeft: geometry.info.left - paintLeft,
+                bleedRight: beside ? 0 : inlinePane.width - geometry.info.right,
                 videoAspect: format?.aspectRatio ?? 16 / 9,
                 demoMotion: live && !demoDisconnected ? demoMotion : null,
                 child: androidGameDetails(game, format, geometry, fullscreen: fullscreen),
@@ -1891,6 +1900,36 @@ class _EchoScreenState extends State<EchoScreen>
     final metrics = geometry.metrics;
     final showSettings = demo || embeddedStreaming;
     final showBack = !fullscreen;
+    if (geometry.settingsColumnWidth case final width?) {
+      return Row(
+        key: const ValueKey('game-detail-info'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: Padding(
+            padding: EdgeInsets.fromLTRB(metrics.padding, metrics.padding, metrics.padding, 0),
+            child: Column(children: [
+              gameTitleRow(game, metrics),
+              SizedBox(height: metrics.gap),
+              androidGameActions(game, metrics),
+            ]),
+          )),
+          SizedBox(width: width, child: Padding(
+            padding: EdgeInsets.fromLTRB(metrics.padding, metrics.padding, metrics.padding, 0),
+            child: Column(children: [
+              if (showSettings)
+                gameSettingsRow(format, metrics, onTap: busy ? null : () => editDemoGame(game)),
+              if (showBack) ...[
+                const Spacer(),
+                SizedBox(height: metrics.controlHeight, child: backToLibraryButton(
+                  launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
+                  style: metrics.action, iconSize: metrics.iconSize,
+                )),
+              ],
+            ]),
+          )),
+        ],
+      );
+    }
     final scroll = geometry.scroll ||
         metrics.detailHeight(showSettings: showSettings, showBack: showBack) > geometry.info.height + .01;
     final content = Padding(

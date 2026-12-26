@@ -120,4 +120,20 @@ void main() {
     expect(gameplayTaps, 1);
     expect(toggles, 1);
   });
+
+  test('Near-square eligibility includes 1.5 and protects narrower phones', () {
+    List<String> candidates(Size viewport, {double scale = 1}) {
+      final names = <String>[];
+      GameDetailLayout.solve(viewport, TextScaler.linear(scale),
+          TextDirection.ltr, const TextStyle(fontSize: 14),
+          onCandidate: (name, _) => names.add(name));
+      return names;
+    }
+
+    expect(candidates(const Size(1080, 720)), contains('two-column'));
+    expect(candidates(const Size(1081, 720)), isNot(contains('two-column')));
+    expect(candidates(const Size(462, 1050)), isNot(contains('two-column')));
+    expect(candidates(const Size(360, 390), scale: 3),
+        isNot(contains('two-column')));
+  });
 }

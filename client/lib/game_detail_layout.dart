@@ -9,6 +9,7 @@ class GameDetailLayout {
     required this.info,
     required this.metrics,
     required this.scroll,
+    this.settingsColumnWidth,
   });
 
   static const referenceAspect = 16 / 9;
@@ -16,9 +17,11 @@ class GameDetailLayout {
   final Rect info;
   final GameDetailMetrics metrics;
   final bool scroll;
+  final double? settingsColumnWidth;
 
   static GameDetailLayout solve(
-      Size pane, TextScaler scaler, TextDirection direction, TextStyle base) {
+      Size pane, TextScaler scaler, TextDirection direction, TextStyle base,
+      {void Function(String, GameDetailLayout)? onCandidate}) {
     final shortEdge = pane.shortestSide;
     const landscapeScale = .98;
     final portraitScale = (shortEdge / 384).clamp(.84, 1.25);
@@ -67,12 +70,64 @@ class GameDetailLayout {
       metrics: stackedMetrics.fitHeader(stackedWidth, infoHeight),
       scroll: stackedMetrics.height > infoHeight,
     );
-    if (side == null) return stacked;
-    return !stacked.scroll &&
-            stacked.player.size.width * stacked.player.size.height >
-                side.player.size.width * side.player.size.height + 1
+    onCandidate?.call('stacked', stacked);
+    if (side != null) onCandidate?.call('side-by-side', side);
+    final existing = side == null ||
+            (!stacked.scroll &&
+                stacked.player.size.width * stacked.player.size.height >
+                    side.player.size.width * side.player.size.height + 1)
         ? stacked
         : side;
+    if (shortEdge <= 0 || pane.longestSide / shortEdge > 1.5) return existing;
+
+    final compactHeader =
+        metrics(portraitScale, side: false).fitHeader(stackedWidth, infoHeight);
+    final m = compactHeader;
+    // Measure the settings lines and capsule before assigning the remainder to
+    // the title, cover and launch controls. Both columns keep their metrics.
+    final settingsWidth = 2 * m.padding +
+        math.max(
+            m.measure('Back to Library', m.action).$1 + m.iconSize + 36,
+            [
+                  m.measure('16384 × 16384 × 999Hz', m.small).$1,
+                  m.measure('HEVC · 9999 Mbps · HDR', m.small).$1,
+                  m.measure('Edit game settings', m.action).$1,
+                ].reduce(math.max) +
+                2 * m.settingsPadding +
+                m.iconSize);
+    final leftMinimum = 2 * m.padding +
+        math.max(m.titleMeasure + m.portraitWidth + m.gap,
+            m.measure('Demo Origin · Sleeping', m.small).$1 + m.controlHeight);
+    final infoWidth = math.min(pane.width, 720 + settingsWidth);
+    if (infoWidth < leftMinimum + settingsWidth) return existing;
+    final required = math.max(
+      m.detailHeight(showSettings: false, showBack: false),
+      m.padding + m.settingsHeight + m.gap + m.controlHeight,
+    );
+    final videoWidth =
+        math.min(pane.width, (pane.height - required) * referenceAspect);
+    if (videoWidth <= 0) return existing;
+    final videoHeight = videoWidth / referenceAspect;
+    final columns = GameDetailLayout(
+      player: Rect.fromLTWH(
+          (pane.width - videoWidth) / 2, 0, videoWidth, videoHeight),
+      info: Rect.fromLTWH((pane.width - infoWidth) / 2, videoHeight, infoWidth,
+          pane.height - videoHeight),
+      metrics: m,
+      scroll: false,
+      settingsColumnWidth: settingsWidth,
+    );
+    onCandidate?.call('two-column', columns);
+    final approved = identical(existing, stacked) &&
+            (stacked.scroll ||
+                stacked.metrics.minimumWidth > stacked.info.width)
+        ? side
+        : existing;
+    return approved == null ||
+            videoWidth * videoHeight >
+                approved.player.width * approved.player.height + 1
+        ? columns
+        : approved;
   }
 }
 
