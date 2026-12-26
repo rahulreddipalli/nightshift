@@ -196,6 +196,10 @@ def patch_launch(artemis: Path) -> None:
     source = once(source, anchor, anchor.replace(
         "                    virtualController.hide();",
         "                    if (echoPill != null) virtualController.echoReleaseInputs();\n                    virtualController.hide();"))
+    anchor = "        setupOverlayToggleButton();"
+    source = once(source, anchor, anchor + """
+        if (echoPill != null && overlayToggleButton != null)
+            overlayToggleButton.setVisibility(View.GONE);""")
     game.write_text(source)
 
     virtual = java / "binding/input/virtual_controller/VirtualController.java"

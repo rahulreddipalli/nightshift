@@ -21,8 +21,6 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import java.util.function.BooleanSupplier;
-
 /** Native controls layered over the existing player without replacing its surface. */
 public final class EchoGameplayPill extends LinearLayout implements InputManager.InputDeviceListener {
     private final Activity activity;
@@ -30,8 +28,11 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
     private final View video;
     private final InputManager input;
     private final Runnable keyboard, gamepad, releaseGamepad, minimise;
-    private final java.util.function.IntConsumer setMouse;
-    private final BooleanSupplier gamepadEnabled;
+    public interface MouseMode { void set(int mode); }
+    public interface GamepadState { boolean isEnabled(); }
+
+    private final MouseMode setMouse;
+    private final GamepadState gamepadEnabled;
     private final int cell, clearance, slop;
     private boolean physical, pointerDown, dragging, ready, closed, vertical;
     private final Runnable hide = () -> animate().alpha(0).setDuration(220)
@@ -44,8 +45,8 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
     private ValueAnimator resize;
 
     public EchoGameplayPill(Activity activity, FrameLayout root, View video,
-            java.util.function.IntConsumer setMouse, Runnable keyboard, Runnable gamepad,
-            Runnable releaseGamepad, BooleanSupplier gamepadEnabled, Runnable minimise) {
+            MouseMode setMouse, Runnable keyboard, Runnable gamepad,
+            Runnable releaseGamepad, GamepadState gamepadEnabled, Runnable minimise) {
         super(activity);
         this.activity = activity;
         this.root = root;
@@ -70,7 +71,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         setClickable(true);
         setElevation(dp(3));
         mouseMode = activity.getSharedPreferences("echo-gameplay", 0).getInt("touch-mode", 0);
-        setMouse.accept(engineMode());
+        setMouse.set(engineMode());
         physical = hasController(input);
         if (physical) releaseGamepad.run();
         animatedLength = length();
@@ -144,11 +145,11 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         addControl(mouseMode, new String[]{"Touchpad", "Touchscreen", "Touch mouse disabled"}[mouseMode], () -> {
             mouseMode = (mouseMode + 1) % 3;
             activity.getSharedPreferences("echo-gameplay", 0).edit().putInt("touch-mode", mouseMode).apply();
-            setMouse.accept(engineMode());
+            setMouse.set(engineMode());
             rebuild();
         });
         addControl(3, "Keyboard", keyboard);
-        if (!physical) addControl(gamepadEnabled.getAsBoolean() ? 5 : 4, "Virtual gamepad", () -> {
+        if (!physical) addControl(gamepadEnabled.isEnabled() ? 5 : 4, "Virtual gamepad", () -> {
             gamepad.run();
             rebuild();
         });
