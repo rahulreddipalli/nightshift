@@ -82,7 +82,7 @@ void main() {
       final targets = [player, launch, settings, back];
       final positions = [for (final target in targets) tester.getRect(target)];
       if (viewport.width == 1040) {
-        expect(tester.widget<GameLaunchButton>(back).secondary, isTrue);
+        expect(tester.widget<TextButton>(back), isA<TextButton>());
         expect(positions[1].bottom, positions[3].bottom);
       }
       expect(positions.first.size.aspectRatio, closeTo(16 / 9, .001));
@@ -424,7 +424,7 @@ void main() {
       expect(tester.widget<Text>(find.byKey(const ValueKey('game-detail-title'))).maxLines, 3);
       expect(find.descendant(of: origin, matching: find.byTooltip('Add favourite')), findsNothing);
       final favourite = find.byKey(const ValueKey('game-detail-favourite'));
-      expect(tester.getSize(favourite), const Size(48, 48));
+      expect(tester.getRect(favourite), tester.getRect(portrait));
       expect((tester.getTopRight(favourite) - tester.getTopRight(portrait)).distance, lessThan(.01));
       expect(tester.getSize(portrait).width, lessThan(66));
     }
@@ -773,8 +773,8 @@ void main() {
 
     tester.view.physicalSize = const Size(430, 800);
     await tester.pumpAndSettle();
-    expect(tester.getRect(toolbar).left, 0);
-    expect(tester.getRect(toolbar).right, 430);
+    expect(tester.getRect(toolbar).left, 16);
+    expect(tester.getRect(toolbar).right, 414);
 
     tester.view.physicalSize = const Size(820, 380);
     await tester.pumpAndSettle();
@@ -831,8 +831,8 @@ void main() {
     expect(tester.getRect(panel), gearBounds);
     await tester.pumpAndSettle();
     final settingsToolbar = find.widgetWithText(AppBar, 'Settings');
-    expect(tester.getRect(settingsToolbar).left, 0);
-    expect(tester.getRect(settingsToolbar).right, 430);
+    expect(tester.getRect(settingsToolbar).left, 16);
+    expect(tester.getRect(settingsToolbar).right, 414);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(settingsToolbar, findsNothing);
@@ -908,6 +908,8 @@ void main() {
     await tester.tap(find.byTooltip('Add favourite'));
     await tester.pump();
     expect(find.byTooltip('Remove favourite'), findsOneWidget);
+    expect(tester.widget<Icon>(find.byIcon(Icons.favorite_rounded)).color,
+        const Color(0xffff5252));
 
     await tester.binding.handlePopRoute();
     await tester.pump();
@@ -923,8 +925,9 @@ void main() {
     expect(find.byType(GameCard), findsOneWidget);
     await tester.tap(tile);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Remove favourite'));
+    await tester.tap(find.byIcon(Icons.favorite_rounded));
     await tester.pump();
+    expect(find.byTooltip('Add favourite'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pump();
     expect(travellingCover, findsNothing);

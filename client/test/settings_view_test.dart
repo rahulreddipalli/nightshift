@@ -181,7 +181,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Advanced settings'), findsOneWidget);
-    expect(tester.getSize(find.byType(AppBar)).width, 420);
+    expect(tester.getSize(find.byType(AppBar)).width, 388);
     expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels, offset);
     await tester.tap(find.byTooltip('Back to category'));
     await tester.pumpAndSettle();

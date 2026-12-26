@@ -50,7 +50,7 @@ class AndroidWindow {
   bool get roomy =>
       secondary != null ||
       (!separatedHorizontally && primary.width >= 720 && primary.height >= 480);
-  bool get fullScreenSettings =>
+  bool get wideCompactSettings =>
       compactLandscape && secondary == null && !separatedHorizontally;
   Rect get trailing => secondary ?? primary;
 }
@@ -90,12 +90,9 @@ class AndroidSettingsPanel extends StatelessWidget {
     return SafeArea(
       child: LayoutBuilder(builder: (context, limits) {
         final window = AndroidWindow(limits.biggest, media);
-        final fullPage =
-            limits.maxWidth < 600 && limits.maxHeight > limits.maxWidth;
-        final panel = fullPage
-            ? window.viewport
-            : androidBubbleBounds(window.trailing,
-                maxWidth: window.fullScreenSettings ? double.infinity : 480);
+        final panel = androidBubbleBounds(window.trailing,
+            maxWidth: window.wideCompactSettings ? double.infinity : 480);
+        final safeOffset = Offset(media.padding.left, media.padding.top);
         return Stack(children: [
           Positioned.fill(
               child: GestureDetector(
@@ -108,17 +105,14 @@ class AndroidSettingsPanel extends StatelessWidget {
             child: child,
             builder: (context, child) {
               final progress = androidExpandCurve.transform(animation.value);
-              final button = anchor?.call();
-              final source = button != null && window.viewport.overlaps(button)
-                  ? button
-                  : Rect.fromLTWH(panel.right - 48, panel.top, 48, 48);
+              final button = anchor?.call()?.shift(-safeOffset);
+              final source = button ?? Rect.fromCenter(
+                  center: panel.center, width: 0, height: 0);
               return Positioned.fromRect(
                 rect: Rect.lerp(source, panel, progress)!,
                 child: ClipRRect(
                   key: const ValueKey('android-settings-panel'),
-                  borderRadius: BorderRadius.circular(fullPage
-                      ? androidBubbleRadius * (1 - progress)
-                      : androidBubbleRadius),
+                  borderRadius: BorderRadius.circular(androidBubbleRadius),
                   child: ColoredBox(
                     color: Theme.of(context).colorScheme.surface,
                     child: OverflowBox(

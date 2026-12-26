@@ -22,27 +22,25 @@ const launchTrack = Color(0xff292f3e);
 /// Paints a material inside the Origin card's existing rounded clip.
 class OriginMaterial extends StatelessWidget {
   const OriginMaterial(
-      {super.key, required this.progress, required this.active});
+      {super.key, required this.active});
 
-  final double progress;
   final bool active;
 
   @override
   Widget build(BuildContext context) {
     final frosted = active &&
         !kIsWeb &&
-        progress < .5 &&
         !MediaQuery.highContrastOf(context);
     final tint = ColoredBox(
-      color: Color.lerp(frosted ? frostTint : panelMaterial, ink, progress)!,
+      color: frosted ? frostTint : panelMaterial,
       child: const SizedBox.expand(),
     );
     return IgnorePointer(
       child: frosted
           ? BackdropFilter(
               filter: ui.ImageFilter.blur(
-                sigmaX: 6 * (1 - progress),
-                sigmaY: 6 * (1 - progress),
+                sigmaX: 6,
+                sigmaY: 6,
               ),
               child: tint,
             )

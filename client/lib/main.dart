@@ -115,6 +115,7 @@ class _EchoScreenState extends State<EchoScreen>
   final desktopViewportKey = GlobalKey();
   final androidViewportKey = GlobalKey();
   final settingsButtonKey = GlobalKey();
+  final gameSettingsCardKey = GlobalKey();
   final headerCoverKey = GlobalKey();
   final libraryCoverKeys = <String, GlobalKey>{};
   late final gamePageAnimation = AnimationController(vsync: this, value: 1);
@@ -869,7 +870,7 @@ class _EchoScreenState extends State<EchoScreen>
     });
   }
 
-  Rect? artworkBounds(GlobalKey? key, GlobalKey viewportKey, {bool fullyVisible = false}) {
+  Rect? artworkBounds(GlobalKey? key, GlobalKey viewportKey, {bool fullyVisible = false, bool global = false}) {
     final art = key?.currentContext?.findRenderObject();
     final root = viewportKey.currentContext?.findRenderObject();
     if (art is! RenderBox || root is! RenderBox || !art.attached || !root.attached ||
@@ -882,7 +883,8 @@ class _EchoScreenState extends State<EchoScreen>
     final clipped = bounds.intersect(visible).intersect(Offset.zero & root.size);
     if (clipped.isEmpty) return null;
     if (fullyVisible && (clipped.width < bounds.width - 1 || clipped.height < bounds.height - 1)) return null;
-    return fullyVisible ? bounds : clipped;
+    final result = fullyVisible ? bounds : clipped;
+    return global ? result.shift(root.localToGlobal(Offset.zero)) : result;
   }
 
   Rect? libraryCoverBounds(String id) =>
@@ -1282,8 +1284,10 @@ class _EchoScreenState extends State<EchoScreen>
     if (settingsOpen || page == EchoPage.origin) return;
     final profile = game == null ? null : gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
     final focus = FocusManager.instance.primaryFocus;
-    final settingsAnchor = game == null
-        ? artworkBounds(settingsButtonKey, androidViewportKey) : null;
+    final triggerKey = game == null ? settingsButtonKey : gameSettingsCardKey;
+    Rect? measureTrigger() =>
+        artworkBounds(triggerKey, androidViewportKey, global: true);
+    var lastAnchor = measureTrigger();
     final duration = androidExpandDuration(context);
     setState(() => settingsOpen = true);
     await Navigator.of(context).push(PageRouteBuilder<void>(
@@ -1292,9 +1296,10 @@ class _EchoScreenState extends State<EchoScreen>
       reverseTransitionDuration: duration,
       pageBuilder: (routeContext, animation, _) => AndroidSettingsPanel(
         animation: animation,
-        anchor: game == null
-            ? () => artworkBounds(settingsButtonKey, androidViewportKey) ?? settingsAnchor
-            : null,
+        anchor: () {
+          lastAnchor = measureTrigger() ?? lastAnchor;
+          return lastAnchor;
+        },
         child: StatefulBuilder(builder: (context, update) {
           if (game != null && profile != null) {
             if (!embeddedStreaming) return demoGameSettingsPage(game, update);
@@ -1410,39 +1415,42 @@ class _EchoScreenState extends State<EchoScreen>
               key: const ValueKey('origin-transition-clip'),
               borderRadius: BorderRadius.circular(androidBubbleRadius),
               child: Material(
-              key: const ValueKey('origin-bubble'),
-              color: Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(androidBubbleRadius),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(fit: StackFit.expand, children: [
-                Positioned.fill(child: OriginMaterial(
-                  progress: progress, active: materialsActive && !demoFullscreen,
-                )),
-                if (progress < .5) ExcludeSemantics(excluding: expanded, child: IgnorePointer(
-                  ignoring: expanded,
-                  child: Opacity(opacity: 1 - 2 * progress,
-                    child: Align(alignment: Alignment.topCenter,
-                      child: SizedBox(height: originCardHeight, child: originStatusCard(active, collapsed.width))))),
+                key: const ValueKey('origin-bubble'),
+                color: Colors.transparent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(androidBubbleRadius),
                 ),
-                if (progress >= .5) IgnorePointer(
-                  ignoring: !expanded,
-                  child: Opacity(opacity: 2 * progress - 1, child: Column(children: [
-                    AppBar(
-                      primary: false,
-                      title: const Text('Origins'),
-                      leading: IconButton(
-                        tooltip: 'Back to library',
-                        icon: const BackButtonIcon(),
-                        onPressed: () => navigate(EchoPage.library),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(fit: StackFit.expand, children: [
+                  Positioned.fill(child: OriginMaterial(
+                    active: materialsActive && !demoFullscreen,
+                  )),
+                  if (progress < .5) ExcludeSemantics(excluding: expanded, child: IgnorePointer(
+                    ignoring: expanded,
+                    child: Opacity(opacity: 1 - 2 * progress,
+                      child: Align(alignment: Alignment.topCenter,
+                        child: SizedBox(height: originCardHeight, child: originStatusCard(active, collapsed.width))))),
+                  ),
+                  if (progress >= .5) IgnorePointer(
+                    ignoring: !expanded,
+                    child: Opacity(opacity: 2 * progress - 1, child: Column(children: [
+                      AppBar(
+                        primary: false,
+                        backgroundColor: Colors.transparent,
+                        surfaceTintColor: Colors.transparent,
+                        scrolledUnderElevation: 0,
+                        title: const Text('Origins'),
+                        leading: IconButton(
+                          tooltip: 'Back to library',
+                          icon: const BackButtonIcon(),
+                          onPressed: () => navigate(EchoPage.library),
+                        ),
                       ),
-                    ),
-                    Expanded(child: originBody()),
-                  ])),
-                ),
-              ]),
-            ),
+                      Expanded(child: originBody()),
+                    ])),
+                  ),
+                ]),
+              ),
             ),
           ),
         ]);
@@ -1462,64 +1470,72 @@ class _EchoScreenState extends State<EchoScreen>
     final name = demo
         ? 'Demo Origin'
         : library?.hostName ?? hostName ?? (hasOrigin ? 'Origin' : 'No Origin selected');
-    return ListTile(
-      minTileHeight: active == null ? null : originCardHeight,
-      titleAlignment: active == null ? null : ListTileTitleAlignment.center,
-      leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? green : secondaryText),
-      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(active == null
-          ? (hasOrigin ? status : 'Find or pair a PC')
-          : 'Running ${catalog.titleFor(active)}',
-        maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: AnimatedSwitcher(
-        duration: androidExpandDuration(context),
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SizeTransition(
-            sizeFactor: animation,
-            axis: Axis.horizontal,
-            fixedCrossAxisSizeFactor: child.key == const ValueKey('origin-idle-arrow') ? null : 1,
-            child: child,
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius));
+    return Material(
+      type: MaterialType.transparency,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        shape: shape,
+        splashColor: Colors.white12,
+        minTileHeight: active == null ? null : originCardHeight,
+        titleAlignment: active == null ? null : ListTileTitleAlignment.center,
+        leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? green : secondaryText),
+        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(active == null
+            ? (hasOrigin ? status : 'Find or pair a PC')
+            : 'Running ${catalog.titleFor(active)}',
+          maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: AnimatedSwitcher(
+          duration: androidExpandDuration(context),
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SizeTransition(
+              sizeFactor: animation,
+              axis: Axis.horizontal,
+              fixedCrossAxisSizeFactor: child.key == const ValueKey('origin-idle-arrow') ? null : 1,
+              child: child,
+            ),
           ),
-        ),
-        layoutBuilder: (current, previous) => Stack(
-          alignment: Alignment.centerRight,
-          children: [
-            for (final child in previous) IgnorePointer(child: ExcludeSemantics(child: child)),
-            if (current != null) current,
-          ],
-        ),
-        child: active == null
-            ? const Icon(Icons.chevron_right, key: ValueKey('origin-idle-arrow'))
-            : Row(
-                key: ValueKey(active.id),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Tooltip(
-                    message: 'Open ${catalog.titleFor(active)} details',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => detail(active),
-                      child: SizedBox(width: 40, height: 48,
-                        child: Center(child: SizedBox(width: 32, height: 48, child: GameCover(game: active)))),
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.centerRight,
+            children: [
+              for (final child in previous) IgnorePointer(child: ExcludeSemantics(child: child)),
+              if (current != null) current,
+            ],
+          ),
+          child: active == null
+              ? const Icon(Icons.chevron_right, key: ValueKey('origin-idle-arrow'))
+              : Row(
+                  key: ValueKey(active.id),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Tooltip(
+                      message: 'Open ${catalog.titleFor(active)} details',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => detail(active),
+                        child: SizedBox(width: 40, height: 48,
+                          child: Center(child: SizedBox(width: 32, height: 48, child: GameCover(game: active)))),
+                      ),
                     ),
-                  ),
-                  if (width < 310 || MediaQuery.textScalerOf(context).scale(1) > 1.4)
-                    IconButton(
-                      tooltip: 'Resume',
-                      onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                    )
-                  else
-                    TextButton.icon(
-                      onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('Resume'),
-                    ),
-                ],
-              ),
+                    if (width < 310 || MediaQuery.textScalerOf(context).scale(1) > 1.4)
+                      IconButton(
+                        tooltip: 'Resume',
+                        onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      )
+                    else
+                      TextButton.icon(
+                        onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: const Text('Resume'),
+                      ),
+                  ],
+                ),
+        ),
+        onTap: () => navigate(EchoPage.origin),
       ),
-      onTap: () => navigate(EchoPage.origin),
     );
   }
 
@@ -1875,7 +1891,7 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
-  Widget backToLibraryButton(VoidCallback? onPressed, {TextStyle? style, double? iconSize}) => Center(
+  Widget backToLibraryButton(VoidCallback? onPressed, {TextStyle? style, double? iconSize, double? visibleHeight}) => Center(
     heightFactor: 1,
     child: TextButton.icon(
       key: const ValueKey('game-back-to-library'),
@@ -1884,7 +1900,8 @@ class _EchoScreenState extends State<EchoScreen>
         backgroundColor: raised,
         disabledBackgroundColor: surface,
         foregroundColor: accent,
-        minimumSize: const Size(0, 40),
+        minimumSize: Size(0, visibleHeight ?? 40),
+        maximumSize: visibleHeight == null ? null : Size(double.infinity, visibleHeight),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         tapTargetSize: MaterialTapTargetSize.padded,
         visualDensity: VisualDensity.standard,
@@ -1928,14 +1945,11 @@ class _EchoScreenState extends State<EchoScreen>
                     SizedBox(height: metrics.twoColumnControlsGap),
                   ],
                   if (showBack)
-                    SizedBox(height: metrics.controlHeight, child: GameLaunchButton(
-                      key: const ValueKey('game-back-to-library'),
-                      label: 'Back to Library',
-                      onPressed: launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
-                      compactStyle: metrics.action,
+                    SizedBox(height: metrics.controlHeight, child: backToLibraryButton(
+                      launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
+                      style: metrics.action,
+                      iconSize: (metrics.action.fontSize ?? 14) + 4,
                       visibleHeight: metrics.buttonHeight,
-                      leading: Icons.arrow_back_rounded,
-                      secondary: true,
                     ))
                   else
                     SizedBox(height: metrics.controlHeight),
@@ -1977,6 +1991,7 @@ class _EchoScreenState extends State<EchoScreen>
   Widget gameSettingsRow(StreamFormat? quality, GameDetailMetrics metrics, {
     required VoidCallback? onTap,
   }) => SizedBox(
+    key: androidLayout ? gameSettingsCardKey : null,
     height: metrics.settingsHeight,
     child: Material(
       color: surface,
@@ -2020,7 +2035,7 @@ class _EchoScreenState extends State<EchoScreen>
     final portrait = SizedBox(
       key: const ValueKey('game-detail-portrait'),
       width: metrics.portraitWidth, height: metrics.portraitHeight,
-      child: AnimatedBuilder(
+      child: gameFavouriteButton(game, child: AnimatedBuilder(
         animation: gamePageAnimation,
         child: GameCover(key: androidLayout ? headerCoverKey : null, game: game),
         builder: (context, cover) => Opacity(
@@ -2029,7 +2044,7 @@ class _EchoScreenState extends State<EchoScreen>
             : 1,
           child: cover,
         ),
-      ),
+      )),
     );
     final alignment = metrics.portraitAbove ? TextAlign.center : TextAlign.start;
     final text = Column(
@@ -2049,57 +2064,39 @@ class _EchoScreenState extends State<EchoScreen>
     return SizedBox(
       key: const ValueKey('game-detail-header'),
       height: height,
-      child: LayoutBuilder(builder: (context, limits) {
-        final target = limits.maxWidth.clamp(0.0, 48.0);
-        final portraitStart = metrics.portraitAbove
-            ? (limits.maxWidth - metrics.portraitWidth) / 2 : 0.0;
-        final portraitEnd = portraitStart + metrics.portraitWidth;
-        final buttonStart = (portraitEnd - target).clamp(0.0, limits.maxWidth - target);
-        final portraitTop = metrics.portraitAbove ? 0.0 : (height - metrics.portraitHeight) / 2;
-        return Stack(children: [
-          Positioned.fill(child: metrics.portraitAbove
-            ? Column(children: [portrait, SizedBox(height: metrics.gap),
-                Expanded(child: Center(child: text))])
-            : Row(children: [portrait, SizedBox(width: metrics.gap), Expanded(child: text)])),
-          PositionedDirectional(
-            start: buttonStart,
-            top: portraitTop,
-            width: target,
-            height: target,
-            child: gameFavouriteButton(game, endInset: target - (portraitEnd - buttonStart)),
-          ),
-        ]);
-      }),
+      child: metrics.portraitAbove
+          ? Column(children: [portrait, SizedBox(height: metrics.gap),
+              Expanded(child: Center(child: text))])
+          : Row(children: [portrait, SizedBox(width: metrics.gap), Expanded(child: text)]),
     );
   }
 
-  Widget gameFavouriteButton(Game game, {required double endInset}) => StatefulBuilder(builder: (context, update) {
+  Widget gameFavouriteButton(Game game, {required Widget child}) {
     final favourite = favourites.contains(game.id);
     return Tooltip(
       message: favourite ? 'Remove favourite' : 'Add favourite',
       child: InkWell(
         key: const ValueKey('game-detail-favourite'),
-        customBorder: const CircleBorder(),
-        onTap: () {
-          toggleFavorite(game);
-          update(() {});
-        },
-        child: Padding(
-          padding: EdgeInsetsDirectional.only(top: 3, end: endInset + 3),
-          child: Align(
-            alignment: AlignmentDirectional.topEnd,
-            child: DecoratedBox(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => toggleFavorite(game),
+        child: Stack(fit: StackFit.expand, children: [
+          child,
+          PositionedDirectional(
+            top: 3,
+            end: 3,
+            child: ExcludeSemantics(child: DecoratedBox(
               decoration: const BoxDecoration(color: artworkControl, shape: BoxShape.circle),
               child: SizedBox.square(dimension: 24, child: Icon(
                 favourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                color: favourite ? accent : Colors.white, size: 15,
+                color: favourite ? const Color(0xffff5252) : Colors.white,
+                size: 15,
               )),
-            ),
+            )),
           ),
-        ),
+        ]),
       ),
     );
-  });
+  }
 
   Widget originDetailStatus(GameDetailMetrics metrics, String text, {
     bool error = false, bool connecting = false,

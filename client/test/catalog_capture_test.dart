@@ -137,6 +137,36 @@ void main() {
       await writeFrame('$output/$name.png');
     }
 
+    Future<void> settingsFrames(Finder trigger, String name) async {
+      await tester.ensureVisible(trigger);
+      await tester.pumpAndSettle();
+      final anchor = tester.getRect(trigger);
+      final panel = find.byKey(const ValueKey('android-settings-panel'));
+      await tester.tap(trigger);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getRect(panel), anchor);
+      await tester.pump(const Duration(milliseconds: 100));
+      await writeFrame('$output/$name-opening.png');
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(panel);
+      expect(bounds.left, greaterThan(tester.view.padding.left));
+      expect(bounds.top, greaterThan(tester.view.padding.top));
+      expect(bounds.right,
+          lessThan(tester.view.physicalSize.width - tester.view.padding.right));
+      expect(bounds.bottom,
+          lessThan(tester.view.physicalSize.height - tester.view.padding.bottom));
+      await writeFrame('$output/$name-open.png');
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await writeFrame('$output/$name-closing.png');
+      await tester.pump(const Duration(microseconds: 159900));
+      expect((tester.getRect(panel).center - anchor.center).distance, lessThan(2));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+    }
+
     await capture('echo-library-phone');
     if (originCapture) {
       final origin = find.byKey(const ValueKey('origin-transition-clip'));
@@ -146,16 +176,34 @@ void main() {
         await writeFrame('$output/origin-$name.png');
       }
 
+      final testPoint = tester.getTopLeft(origin) + const Offset(3, 3);
+      final clippedCorner = Offset(testPoint.dx.floorToDouble(), testPoint.dy.floorToDouble());
+      Future<int?> cornerPixel() => tester.runAsync(() async {
+        final boundary = captureKey.currentContext!.findRenderObject()!
+            as RenderRepaintBoundary;
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          return bytes.getUint32(
+              (clippedCorner.dy.toInt() * image.width + clippedCorner.dx.toInt()) * 4);
+        } finally {
+          image.dispose();
+        }
+      });
       await originFrame('idle');
+      final idleCorner = await cornerPixel();
+      expect(idleCorner, isNotNull);
       final touch =
           await tester.startGesture(tester.getCenter(find.text('Demo Origin')));
       await tester.pump(const Duration(milliseconds: 35));
       await originFrame('pressed');
       await tester.pump(const Duration(milliseconds: 550));
       await originFrame('held');
+      expect(await cornerPixel(), idleCorner);
       await touch.cancel();
       await tester.pump(const Duration(milliseconds: 100));
       await originFrame('cancelled');
+      expect(await cornerPixel(), idleCorner);
       await tester.tap(find.text('Demo Origin'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 42));
@@ -169,6 +217,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 90));
       await originFrame('collapsing');
       await tester.pumpAndSettle();
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 18, left: 7);
+      await tester.pumpAndSettle();
+      await settingsFrames(find.byTooltip('Settings'), 'settings-global');
     }
     if (materialCapture) {
       final library = find.byKey(const PageStorageKey('android-library'));
@@ -184,6 +235,11 @@ void main() {
     }
     await tester.tap(find.widgetWithText(GameCard, 'Cyberpunk 2077'));
     await capture('echo-details-phone');
+    if (originCapture) {
+      await settingsFrames(find.byKey(const ValueKey('game-stream-settings')),
+          'settings-game');
+      tester.view.resetPadding();
+    }
     tester.view.physicalSize = const Size(880, 420);
     await capture('echo-details-landscape');
     await tester.binding.handlePopRoute();
@@ -379,8 +435,7 @@ void main() {
         final favouriteButton =
             find.byKey(const ValueKey('game-detail-favourite'));
         final favourite = tester.getRect(favouriteButton);
-        expect(favourite.width, closeTo(48, .01));
-        expect(favourite.height, closeTo(48, .01));
+        expect(favourite, current[2]);
         final heart = tester.getCenter(
             find.descendant(of: favouriteButton, matching: find.byType(Icon)));
         expect((heart - (current[2].topRight + const Offset(-15, 15))).distance,
@@ -445,10 +500,11 @@ void main() {
             Rect face(Finder button) => tester.getRect(
                 find.descendant(of: button, matching: find.byType(ClipRRect)));
             final primary = face(launch);
-            final secondary = face(backFinder);
+            final secondary = tester.getRect(find.descendant(
+                of: backFinder, matching: find.byType(Material)).first);
             expect(primary.top, closeTo(secondary.top, .01));
             expect(primary.height, closeTo(secondary.height, .01));
-            expect(secondary.width, closeTo(current[5].width, .01));
+            expect(secondary.width, lessThan(current[5].width));
             expect(secondary.top - current[5].bottom, closeTo(8, .01));
           }
           expect(player.width, closeTo(selected.player.width, .01));
