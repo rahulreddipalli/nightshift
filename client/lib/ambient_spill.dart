@@ -21,6 +21,7 @@ class AmbientArtwork {
 
   static const resolution = 16;
   static const sampleCount = 5;
+  static const maximumOpacity = .25;
   static final _cache = Expando<AmbientArtwork>();
 
   final Size size;
@@ -111,7 +112,7 @@ class AmbientArtwork {
       if (strength == 0) return Colors.transparent;
       final range = peak == 0 ? 1.0 : peak;
       return Color.from(
-        alpha: strength * .44,
+        alpha: strength * maximumOpacity,
         red: .17 + .67 * red / range,
         green: .17 + .67 * green / range,
         blue: .17 + .67 * blue / range,

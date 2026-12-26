@@ -25,7 +25,8 @@ void main() {
     expect(bottom.first.a, 0);
     expect(bottom.last.a, greaterThan(0));
     expect(left.every((sample) => sample.a == 0), isTrue);
-    expect(right.every((sample) => sample.a <= .44), isTrue);
+    expect(right.every((sample) => sample.a <= AmbientArtwork.maximumOpacity),
+        isTrue);
 
     // Pillarbox and letterbox areas are excluded by passing the actual
     // rendered rectangle. Neither axis feeds the outer player matte into the
