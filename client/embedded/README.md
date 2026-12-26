@@ -83,3 +83,22 @@ preferences and calls native change listeners and setters. Custom controls retai
 their upstream keys but are merged into the corresponding primary rows. File
 pickers, destructive confirmations and external links retain their native actions.
 The original native profile editor is not yet redesigned.
+
+### Echo gameplay capsule
+
+Managed Android playback keeps its existing native Artemis surface and input
+handlers. The capsule uses 72 dp controls at 50% visible opacity, with 4 dp
+clearance around a complete capsule. It fits unused video bars first and checks
+both overlay orientations. At sizes where neither full native orientation fits,
+it hides the capsule until space is available. Android Back remains available.
+Minimise is present where Android picture-in-picture is enabled and supported.
+
+Flutter demo mode demonstrates the capsule separately, including a simulated
+mouse mode, keyboard entry and virtual gamepad selection state. The simulated
+controller-connected flag is available to render tests. In an exceptionally
+small demo viewport the overlay can compact down to 32 dp cells so the demo
+can still be maximised. If that also cannot fit, it hides. The fallback applies
+only to the overlay and never changes video size or bar eligibility.
+
+Real Android playback still minimises to system picture-in-picture. The Flutter
+demo does not forward input to a PC or demonstrate native gamepad hot-plugging.

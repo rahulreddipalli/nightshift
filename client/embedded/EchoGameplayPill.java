@@ -14,6 +14,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
@@ -43,6 +44,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
     private float startX, startY, dragX, dragY;
     private float userX = 1, userY = 1;
     private ValueAnimator resize;
+    private boolean fits = true, pendingRebuild;
 
     public EchoGameplayPill(Activity activity, FrameLayout root, View video,
             MouseMode setMouse, Runnable keyboard, Runnable gamepad,
@@ -58,7 +60,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         this.gamepadEnabled = gamepadEnabled;
         this.minimise = minimise;
         input = (InputManager) activity.getSystemService(Context.INPUT_SERVICE);
-        cell = dp(48);
+        cell = dp(72);
         clearance = dp(4);
         slop = ViewConfiguration.get(activity).getScaledTouchSlop();
         GradientDrawable capsule = new GradientDrawable();
@@ -74,6 +76,8 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         setMouse.set(engineMode());
         physical = hasController(input);
         if (physical) releaseGamepad.run();
+        userX = activity.getSharedPreferences("echo-gameplay", 0).getFloat("pill-x", 1);
+        userY = activity.getSharedPreferences("echo-gameplay", 0).getFloat("pill-y", 1);
         animatedLength = length();
         root.addView(this, new FrameLayout.LayoutParams(cell, cell, android.view.Gravity.TOP | android.view.Gravity.LEFT));
         root.addOnLayoutChangeListener(reposition);
@@ -108,6 +112,11 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         place();
     }
 
+    @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        post(this::place);
+        return super.onApplyWindowInsets(insets);
+    }
+
     public boolean allowsAbsoluteGesture(MotionEvent event) {
         if (mouseMode != 1) return true;
         int[] location = new int[2];
@@ -129,14 +138,15 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         if (!ready || closed || (android.os.Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode())) return;
         int action = event.getActionMasked();
         pointerDown = action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL;
-        reveal();
+        if (!pointerDown && pendingRebuild) resizeControls();
+        if (fits) reveal();
     }
 
     private void reveal() {
         removeCallbacks(hide);
         animate().cancel();
         setVisibility(VISIBLE);
-        setAlpha(.25f);
+        setAlpha(.5f);
         if (!pointerDown) postDelayed(hide, 3000);
     }
 
@@ -187,7 +197,12 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
             place();
         }
         if (event.getActionMasked() == MotionEvent.ACTION_UP ||
-            event.getActionMasked() == MotionEvent.ACTION_CANCEL) dragging = false;
+            event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            if (dragging && event.getActionMasked() == MotionEvent.ACTION_UP)
+                activity.getSharedPreferences("echo-gameplay", 0).edit()
+                    .putFloat("pill-x", userX).putFloat("pill-y", userY).apply();
+            dragging = false;
+        }
         return true;
     }
 
@@ -197,7 +212,19 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         if (connected == physical) return;
         physical = connected;
         if (physical) releaseGamepad.run();
+        if (pointerDown) pendingRebuild = true;
+        else resizeControls();
+    }
+
+    private void resizeControls() {
+        pendingRebuild = false;
         rebuild();
+        if (getVisibility() != VISIBLE) {
+            if (resize != null) resize.cancel();
+            animatedLength = length();
+            place();
+            return;
+        }
         if (resize != null) resize.cancel();
         resize = ValueAnimator.ofInt(animatedLength, length());
         resize.setDuration(180);
@@ -240,12 +267,32 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
             if (!band.intersect(safe)) continue;
             if (band.width() < (v ? cell : length()) + 2 * clearance ||
                 band.height() < (v ? length() : cell) + 2 * clearance) continue;
-            double distance = Math.hypot(safe.right - band.right, safe.bottom - band.bottom);
+            int w = v ? cell : length(), h = v ? length() : cell;
+            int x = clamp(Math.round(userX * (root.getWidth() - w)),
+                band.left + clearance, band.right - w - clearance);
+            int y = clamp(Math.round(userY * (root.getHeight() - h)),
+                band.top + clearance, band.bottom - h - clearance);
+            double distance = Math.hypot(x - userX * (root.getWidth() - w),
+                y - userY * (root.getHeight() - h));
             if (distance < nearest) { nearest = distance; selected = band; vertical = v; }
         }
-        if (selected == null) { selected = safe; vertical = false; }
+        if (selected == null) {
+            selected = safe;
+            vertical = safe.width() < length() + 2 * clearance;
+        }
+        fits = selected.width() >= (vertical ? cell : length()) + 2 * clearance &&
+            selected.height() >= (vertical ? length() : cell) + 2 * clearance;
+        if (!fits) {
+            animate().cancel();
+            removeCallbacks(hide);
+            setAlpha(0);
+            setVisibility(INVISIBLE);
+            return;
+        }
         selected.inset(clearance, clearance);
-        int width = vertical ? cell : animatedLength, height = vertical ? animatedLength : cell;
+        int availableLength = vertical ? selected.height() : selected.width();
+        int visibleLength = Math.min(animatedLength, availableLength);
+        int width = vertical ? cell : visibleLength, height = vertical ? visibleLength : cell;
         int left = clamp(Math.round(userX * (root.getWidth() - width)), selected.left, selected.right - width);
         int top = clamp(Math.round(userY * (root.getHeight() - height)), selected.top, selected.bottom - height);
         setOrientation(vertical ? VERTICAL : HORIZONTAL);
@@ -273,7 +320,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         private final int icon;
         IconView(Context context, int icon) { super(context); this.icon = icon; }
         @Override protected void onDraw(Canvas canvas) {
-            float size = dp(24) / 24f;
+            float size = dp(36) / 24f;
             canvas.save();
             canvas.translate((getWidth() - 24 * size) / 2, (getHeight() - 24 * size) / 2);
             canvas.scale(size, size);

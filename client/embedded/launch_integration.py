@@ -121,6 +121,10 @@ def patch_launch(artemis: Path) -> None:
     anchor = "    public boolean onGenericMotionEvent(MotionEvent event) {"
     source = once(source, anchor, anchor + """
         if (echoArtwork != null && echoArtwork.blocksInput()) return true;""")
+    anchor = "        int gamepadMask = ControllerHandler.getAttachedControllerMask(this);"
+    source = once(source, anchor, """        if (com.nightshift.gaming.EchoLaunch.isManaged(this))
+            prefConfig.onscreenController = false;
+""" + anchor)
     anchor = "        initFloatingButton();"
     source = once(source, anchor, anchor + """
         if (com.nightshift.gaming.EchoLaunch.isManaged(this) && !isInputOnly &&
@@ -147,8 +151,13 @@ def patch_launch(artemis: Path) -> None:
         // Android performs split-touch hit testing on pointer down. Revealing
         // after dispatch keeps the first tap through an invisible pill playable.
         boolean handled = super.dispatchTouchEvent(event);
-        if (echoPill != null && (echoArtwork == null || !echoArtwork.blocksInput()))
-            echoPill.observeTouch(event);
+        if (echoPill != null) {
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL &&
+                virtualController != null && prefConfig.onscreenController)
+                virtualController.echoReleaseInputs();
+            if (echoArtwork == null || !echoArtwork.blocksInput())
+                echoPill.observeTouch(event);
+        }
         return handled;
     }
 
