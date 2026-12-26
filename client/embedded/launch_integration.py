@@ -139,7 +139,7 @@ def patch_launch(artemis: Path) -> None:
     anchor = "        floatingMenuButton.setVisibility(show ? View.VISIBLE : View.GONE);"
     source = once(source, anchor,
         "        floatingMenuButton.setVisibility(show && echoPill == null ? View.VISIBLE : View.GONE);")
-    anchor = "    public void toggleKeyboard() {"
+    anchor = "    @Override\n    public void toggleKeyboard() {"
     source = once(source, anchor, """    private com.nightshift.gaming.EchoGameplayPill echoPill;
     private boolean echoTouchInsideVideo = true;
 
