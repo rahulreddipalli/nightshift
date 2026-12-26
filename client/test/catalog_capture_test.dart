@@ -246,11 +246,16 @@ void main() {
         final info =
             tester.getRect(find.byKey(const ValueKey('game-detail-info')));
         expect(current[6].center.dx, closeTo(info.center.dx, .01));
-        final favourite =
-            tester.getRect(find.byKey(const ValueKey('game-detail-favourite')));
+        final favouriteButton =
+            find.byKey(const ValueKey('game-detail-favourite'));
+        final favourite = tester.getRect(favouriteButton);
         expect(favourite.width, closeTo(48, .01));
         expect(favourite.height, closeTo(48, .01));
-        expect((favourite.topRight - current[2].topRight).distance, lessThan(.01));
+        final heart = tester.getCenter(
+            find.descendant(of: favouriteButton, matching: find.byType(Icon)));
+        expect((heart - (current[2].topRight + const Offset(-15, 15))).distance,
+            lessThan(.01),
+            reason: '$name / $id');
         expect(
             find.descendant(
                 of: find.byKey(const ValueKey('game-detail-info')),
