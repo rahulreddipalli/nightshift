@@ -47,7 +47,7 @@ Future<List<Map<String,dynamic>>> invokeStreamSetting(String key) async => [];
 
 Future<List<Map<String,dynamic>>> resetStreamProfile(String profile) async => [];
 
-Future<Map<String, num>> streamLaunchQuality(String profile) async =>
+Future<Map<String, Object?>> streamLaunchQuality(String profile) async =>
     throw UnsupportedError('Stream quality is unavailable');
 
 Stream<NativeOriginSession?> watchNativeOriginSession() => const Stream.empty();

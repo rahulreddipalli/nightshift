@@ -9,6 +9,7 @@ DIR = Path(__file__).resolve().parent
 def patch_launch(artemis: Path) -> None:
     java = artemis / "app/src/main/java/com/limelight"
     shutil.copyfile(DIR / "EchoLaunch.java", java.parent / "nightshift/gaming/EchoLaunch.java")
+    shutil.copyfile(DIR / "EchoGameplayPill.java", java.parent / "nightshift/gaming/EchoGameplayPill.java")
 
     server = java / "utils/ServerHelper.java"
     anchor = "        gameIntent.putExtra(Game.EXTRA_HOST,"
@@ -81,18 +82,21 @@ def patch_launch(artemis: Path) -> None:
 """ + source[annotation:]
     started = "public void connectionStarted() {"
     source = once(source, started, started +
+        '\n        runOnUiThread(() -> { if (echoPill != null) echoPill.connected(); });'
         '\n        com.nightshift.gaming.EchoLaunch.playbackStarted(this);'
         '\n        com.nightshift.gaming.EchoLaunch.report(this, "connected", null);')
     destroyed = "protected void onDestroy() {"
     source = once(source, destroyed, destroyed + """
         com.nightshift.gaming.EchoLaunch.playbackEnded(this);
         if (echoArtwork != null) echoArtwork.dispose();
+        if (echoPill != null) echoPill.close();
         if (!isChangingConfigurations())
             com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
 """)
     terminated = "public void connectionTerminated(final int errorCode) {"
     source = once(source, terminated, terminated + """
         com.nightshift.gaming.EchoLaunch.playbackEnded(this);
+        runOnUiThread(() -> { if (echoPill != null) echoPill.close(); });
         if (errorCode == MoonBridge.ML_ERROR_GRACEFUL_TERMINATION)
             com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
         else
@@ -117,7 +121,101 @@ def patch_launch(artemis: Path) -> None:
     anchor = "    public boolean onGenericMotionEvent(MotionEvent event) {"
     source = once(source, anchor, anchor + """
         if (echoArtwork != null && echoArtwork.blocksInput()) return true;""")
+    anchor = "        initFloatingButton();"
+    source = once(source, anchor, anchor + """
+        if (com.nightshift.gaming.EchoLaunch.isManaged(this) && !isInputOnly &&
+            rootView instanceof FrameLayout) {
+            Runnable minimise = android.os.Build.VERSION.SDK_INT >= 26 &&
+                getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+                prefConfig.enablePip && !isOnExternalDisplay()
+                ? () -> enterPictureInPictureMode(getPictureInPictureParams(false)) : null;
+            echoPill = new com.nightshift.gaming.EchoGameplayPill(this,
+                (FrameLayout) rootView, streamContainer.getSurfaceView() == null
+                    ? streamContainer : streamContainer.getSurfaceView(),
+                this::applyMouseMode, this::toggleKeyboard, this::echoTogglePad,
+                this::echoReleasePad, () -> prefConfig.onscreenController, minimise);
+            updateFloatingButtonVisibility(false);
+        }""")
+    anchor = "        floatingMenuButton.setVisibility(show ? View.VISIBLE : View.GONE);"
+    source = once(source, anchor,
+        "        floatingMenuButton.setVisibility(show && echoPill == null ? View.VISIBLE : View.GONE);")
+    anchor = "    public void toggleKeyboard() {"
+    source = once(source, anchor, """    private com.nightshift.gaming.EchoGameplayPill echoPill;
+    private boolean echoTouchInsideVideo = true;
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        // Android performs split-touch hit testing on pointer down. Revealing
+        // after dispatch keeps the first tap through an invisible pill playable.
+        boolean handled = super.dispatchTouchEvent(event);
+        if (echoPill != null && (echoArtwork == null || !echoArtwork.blocksInput()))
+            echoPill.observeTouch(event);
+        return handled;
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        if (echoPill != null) echoPill.pictureInPictureChanged(inPip);
+    }
+
+    private void echoTogglePad() {
+        if (prefConfig.onscreenController) echoReleasePad();
+        else toggleVirtualController();
+    }
+
+    private void echoReleasePad() {
+        if (virtualController != null) {
+            virtualController.echoReleaseInputs();
+            virtualController.hide();
+        }
+        prefConfig.onscreenController = false;
+    }
+
+""" + anchor)
+    anchor = "                    // If touch is disabled or not initialized, we'll try panning the streamView"
+    source = once(source, anchor, """
+                    if (echoPill != null) {
+                        if (event.getActionMasked() == MotionEvent.ACTION_DOWN)
+                            echoTouchInsideVideo = echoPill.allowsAbsoluteGesture(event);
+                        if (!echoTouchInsideVideo) return true;
+                    }
+
+""" + anchor)
+    anchor = "    public void toggleVirtualController(){"
+    source = once(source, anchor, anchor + """
+        if (echoPill != null && echoPill.hasPhysicalController()) return;""")
+    anchor = """                // Restore overlays to previous state when leaving PiP
+
+                if (virtualController != null) {"""
+    source = once(source, anchor, anchor.replace(
+        "virtualController != null", "virtualController != null && (echoPill == null || prefConfig.onscreenController)"))
+    anchor = """                if (virtualController != null) {
+                    virtualController.hide();
+                }
+
+                if (keyBoardController"""
+    source = once(source, anchor, anchor.replace(
+        "                    virtualController.hide();",
+        "                    if (echoPill != null) virtualController.echoReleaseInputs();\n                    virtualController.hide();"))
     game.write_text(source)
+
+    virtual = java / "binding/input/virtual_controller/VirtualController.java"
+    anchor = "    public void hide() {"
+    virtual.write_text(once(virtual.read_text(), anchor, """
+    public void echoReleaseInputs() {
+        handler.removeCallbacks(delayedRetransmitRunnable);
+        long time = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent cancel = android.view.MotionEvent.obtain(
+            time, time, android.view.MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        for (VirtualControllerElement element : elements) element.dispatchTouchEvent(cancel);
+        cancel.recycle();
+        inputContext.inputMap = 0;
+        inputContext.leftTrigger = inputContext.rightTrigger = 0;
+        inputContext.leftStickX = inputContext.leftStickY = 0;
+        inputContext.rightStickX = inputContext.rightStickY = 0;
+        sendControllerInputContext();
+    }
+
+""" + anchor))
 
     renderer = java / "binding/video/MediaCodecDecoderRenderer.java"
     source = renderer.read_text()

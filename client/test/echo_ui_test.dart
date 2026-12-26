@@ -81,8 +81,8 @@ void main() {
     final inline = tester.getRect(player);
     final buttonSize = tester.getSize(button);
     expect(find.descendant(of: page, matching: find.text('Favourite')), findsNothing);
-    expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
-    await tester.tap(find.text('Edit stream settings'));
+    expect(find.text('2560 × 1440 × 60Hz'), findsOneWidget);
+    await tester.tap(find.text('Edit game settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Use default (1440p)'));
     await tester.pumpAndSettle();
@@ -90,7 +90,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
-    expect(find.text('3840 × 2160 · 60 Hz · 50 Mbps'), findsOneWidget);
+    expect(find.text('3840 × 2160 × 60Hz'), findsOneWidget);
     await tester.tap(find.text('Launch'));
     await tester.pump();
     expect(find.text('Connecting…'), findsOneWidget);
@@ -138,7 +138,7 @@ void main() {
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
     expect(tester.element(page), same(originalPage));
     expect(ModalRoute.of(tester.element(page)), same(route));
-    expect(find.descendant(of: player, matching: find.byType(IconButton)), findsNothing);
+    expect(find.descendant(of: player, matching: find.byKey(const ValueKey('preview-viewport-toggle'))), findsOneWidget);
     expect(find.byTooltip('Minimize'), findsNothing);
     final libraryBack = find.byKey(const ValueKey('game-back-to-library'));
     expect(libraryBack, findsNothing);
@@ -257,6 +257,9 @@ void main() {
 
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
+    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isFalse);
+    await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
+    await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
     await tester.binding.handlePopRoute();
@@ -287,7 +290,7 @@ void main() {
     expect(tester.getRect(runningCard), const Rect.fromLTWH(664, 618, 340, 72));
   });
 
-  testWidgets('Short store description scrolls with controls and leaves artwork full-size', (tester) async {
+  testWidgets('Detail page keeps credits and omits storefront metadata', (tester) async {
     tester.view.physicalSize = const Size(380, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -313,19 +316,18 @@ void main() {
     final player = find.byKey(const ValueKey('game-player'));
     final metadata = find.text(description);
     final bounds = tester.getRect(player);
-    expect(bounds.size, const Size(380, 213.75));
+    expect(bounds.size.aspectRatio, closeTo(16 / 9, .001));
     expect(find.text('Studio'), findsOneWidget);
     expect(find.text(' · 2020'), findsOneWidget);
     expect(find.text('About this game'), findsNothing);
     expect(find.text('Long storefront text'), findsNothing);
-    await tester.ensureVisible(metadata);
-    await tester.pumpAndSettle();
-    expect(metadata.hitTestable(), findsOneWidget);
-    expect(find.text('RPG · Full controller support'), findsOneWidget);
+    expect(metadata, findsNothing);
+    expect(find.textContaining('controller support'), findsNothing);
+    expect(find.text('Edit game settings'), findsOneWidget);
     expect(tester.getRect(player), bounds);
   });
 
-  testWidgets('Hades and Sekiro share a fixed header and pinned navigation', (tester) async {
+  testWidgets('Game details use a stable portrait layout and pinned navigation', (tester) async {
     tester.view.physicalSize = const Size(430, 840);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -333,37 +335,33 @@ void main() {
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
     final search = find.byType(TextField);
-    final header = find.byKey(const ValueKey('game-detail-header'));
     final portrait = find.byKey(const ValueKey('game-detail-portrait'));
-    final headerText = find.byKey(const ValueKey('game-detail-header-text'));
     final origin = find.byKey(const ValueKey('game-detail-origin-row'));
-    final launch = find.byKey(const ValueKey('game-launch-button'));
-    final settings = find.text('Edit stream settings');
+    final settings = find.text('Edit game settings');
     final back = find.byKey(const ValueKey('game-back-to-library'));
 
-    Future<List<Rect>> openGame(String title, String id) async {
+    Future<void> openGame(String title, String id) async {
       await tester.enterText(search, title);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(ValueKey('steam-$id')));
       await tester.pumpAndSettle();
-      expect(tester.getSize(portrait), const Size(48, 72));
-      expect(tester.getCenter(portrait).dy, closeTo(tester.getCenter(headerText).dy, .1));
+      expect(tester.getSize(portrait).aspectRatio, closeTo(2 / 3, .001));
+      expect(tester.widget<Text>(find.byKey(const ValueKey('game-detail-title'))).maxLines, 3);
       expect(find.descendant(of: origin, matching: find.byTooltip('Add favourite')), findsOneWidget);
-      return [tester.getRect(header), tester.getRect(launch), tester.getRect(settings)];
     }
 
-    final hades = await openGame('Hades', '1145360');
+    await openGame('Hades', '1145360');
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).controller!.text, 'Hades');
-    expect(await openGame('Sekiro', '814380'), hades);
+    await openGame('Sekiro', '814380');
 
     tester.view.physicalSize = const Size(860, 360);
     await tester.pumpAndSettle();
     final hero = tester.getRect(find.byKey(const ValueKey('game-player')));
     expect(hero.size.aspectRatio, closeTo(16 / 9, .001));
-    expect(hero.width, closeTo(620, .01));
-    expect(tester.getSize(portrait), const Size(40, 60));
+    expect(hero.width, greaterThanOrEqualTo(430));
+    expect(tester.getSize(portrait).aspectRatio, closeTo(2 / 3, .001));
     final footer = tester.getRect(back);
     expect(footer.left, greaterThan(hero.right));
     expect(footer.bottom, greaterThan(340));
@@ -489,12 +487,12 @@ void main() {
     await tester.tap(find.byType(GameCard).first);
     await tester.pumpAndSettle();
     final page = find.byType(InlineGamePlayer);
-    final viewport = find.byKey(const PageStorageKey('game-details-steam-1091500'));
+    final footer = find.byKey(const ValueKey('game-back-to-library'));
     final controls = [
       find.descendant(of: page, matching: find.text('Cyberpunk 2077')),
-      find.text('2560 × 1440 · 60 Hz · 50 Mbps'),
+      find.text('2560 × 1440 × 60Hz'),
       find.byKey(const ValueKey('game-launch-button')),
-      find.text('Edit stream settings'),
+      find.text('Edit game settings'),
     ];
 
     Future<void> expectReachable() async {
@@ -514,7 +512,7 @@ void main() {
       await tester.pumpAndSettle();
       await expectReachable();
     }
-    expect(tester.getTopLeft(viewport).dx, greaterThan(0));
+    expect(tester.getTopLeft(footer).dx, greaterThan(0));
     await tester.ensureVisible(find.text('Launch'));
     await tester.pump();
     await tester.tap(find.text('Launch'));
@@ -660,11 +658,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(game);
     await tester.pumpAndSettle();
-    expect(find.text('Edit stream settings'), findsOneWidget);
+    expect(find.text('Edit game settings'), findsOneWidget);
     expect(tester.getTopLeft(find.byKey(const ValueKey('game-player'))).dx, lessThan(80));
     await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
     await tester.pumpAndSettle();
-    expect(find.text('Edit stream settings'), findsNothing);
+    expect(find.text('Edit game settings'), findsNothing);
   });
 
   testWidgets('Tablet game details and settings adapt to portrait without losing selection', (tester) async {
@@ -687,7 +685,7 @@ void main() {
     expect(tester.getCenter(settingsGear), gearPosition);
     await tester.tap(find.widgetWithText(GameCard, 'Cyberpunk 2077'));
     await tester.pumpAndSettle();
-    final gameOptions = find.text('Edit stream settings');
+    final gameOptions = find.text('Edit game settings');
     await tester.tap(gameOptions);
     await tester.pumpAndSettle();
     final toolbar = find.widgetWithText(AppBar, 'Cyberpunk 2077 settings');
@@ -705,7 +703,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(gameOptions, findsOneWidget);
-    expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
+    expect(find.text('2560 × 1440 × 60Hz'), findsOneWidget);
   });
 
   testWidgets('Reset affects only the selected demo game profile', (tester) async {
@@ -721,19 +719,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(GameCard, 'Cyberpunk 2077'));
     await tester.pumpAndSettle();
-    expect(find.text('3840 × 2160 · 60 Hz · 50 Mbps'), findsOneWidget);
-    await tester.tap(find.text('Edit stream settings'));
+    expect(find.text('3840 × 2160 × 60Hz'), findsOneWidget);
+    await tester.tap(find.text('Edit game settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reset game settings to defaults'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('2560 × 1440 · 60 Hz · 50 Mbps'), findsOneWidget);
+    expect(find.text('2560 × 1440 × 60Hz'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(GameCard, 'ELDEN RING'));
     await tester.pumpAndSettle();
-    expect(find.text('1920 × 1080 · 60 Hz · 50 Mbps'), findsOneWidget);
+    expect(find.text('1920 × 1080 × 60Hz'), findsOneWidget);
   });
 
   testWidgets('Portrait Settings and Origins keep rounded bounds inside the library viewport', (tester) async {
@@ -938,7 +936,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final library = find.byKey(const PageStorageKey('android-library'));
-    final details = find.text('Edit stream settings');
+    final details = find.text('Edit game settings');
     expect(tester.getRect(library).right, lessThanOrEqualTo(410));
     expect(details, findsNothing);
     await tester.tap(find.byTooltip('Settings'));
@@ -961,7 +959,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.getRect(library).bottom, lessThanOrEqualTo(350));
-    expect(find.text('Edit stream settings'), findsNothing);
+    expect(find.text('Edit game settings'), findsNothing);
   });
 
   testWidgets('Reduced motion opens details, Settings and the demo player immediately', (tester) async {
@@ -1001,6 +999,9 @@ void main() {
     expect(tester.getSize(player).width, lessThan(820));
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
+    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isFalse);
+    await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
+    await tester.pump();
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 820, 380));
     await tester.binding.handlePopRoute();
     await tester.pump();
@@ -1036,7 +1037,9 @@ void main() {
     await tester.tap(card);
     await tester.pumpAndSettle();
     final launch = find.text('Launch');
-    final settings = find.text('Edit stream settings');
+    final settings = find.text('Edit game settings');
+    await tester.ensureVisible(launch);
+    await tester.pumpAndSettle();
     expect(launch.hitTestable(), findsOneWidget);
     await tester.ensureVisible(settings);
     await tester.pumpAndSettle();

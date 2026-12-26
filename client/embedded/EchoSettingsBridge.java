@@ -379,6 +379,15 @@ public final class EchoSettingsBridge {
                     launchQuality.put("width", quality.width);
                     launchQuality.put("height", quality.height);
                     launchQuality.put("fps", (double) quality.fps);
+                    String encoding = "Auto";
+                    switch (quality.videoFormat) {
+                        case FORCE_AV1: encoding = "AV1"; break;
+                        case FORCE_HEVC: encoding = "HEVC"; break;
+                        case FORCE_H264: encoding = "H.264"; break;
+                        default: break;
+                    }
+                    launchQuality.put("encoding", encoding);
+                    launchQuality.put("hdr", quality.enableHdr);
                     ConnectivityManager network = activity.getSystemService(ConnectivityManager.class);
                     boolean metered = network != null && network.isActiveNetworkMetered();
                     launchQuality.put("bitrate", metered ? quality.meteredBitrate : quality.bitrate);

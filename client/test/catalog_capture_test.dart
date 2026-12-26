@@ -140,6 +140,8 @@ void main() {
       await tester.binding.handlePopRoute();
       await frames(18);
       await tester.tapAt(tester.getCenter(player));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
       await frames(18);
       expect(launchCover, findsNothing);
       await tester.binding.handlePopRoute();

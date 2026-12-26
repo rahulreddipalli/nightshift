@@ -12,6 +12,8 @@ import 'core.dart';
 import 'demo.dart';
 import 'artwork.dart';
 import 'game_catalog.dart';
+import 'game_detail_layout.dart';
+import 'preview_controls.dart';
 import 'artwork_settings.dart';
 import 'settings_view.dart';
 import 'resolution_fields.dart';
@@ -817,8 +819,10 @@ class _EchoScreenState extends State<EchoScreen>
     final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
     final quality = await streamLaunchQuality(id);
     return StreamFormat(
-      quality['width']!.toInt(), quality['height']!.toInt(),
-      quality['fps']!, quality['bitrate']! / 1000,
+      (quality['width'] as num).toInt(), (quality['height'] as num).toInt(),
+      quality['fps'] as num, (quality['bitrate'] as num) / 1000,
+      encoding: quality['encoding'] as String? ?? 'Auto',
+      hdr: quality['hdr'] == true,
     );
   }
 
@@ -953,7 +957,6 @@ class _EchoScreenState extends State<EchoScreen>
     required VoidCallback onClose,
     bool closeOnAction = false,
   }) {
-    final metadata = catalog.metadataFor(game);
     final launch = FilledButton.icon(
       onPressed: busy ? null : () {
         if (closeOnAction) onClose();
@@ -978,26 +981,27 @@ class _EchoScreenState extends State<EchoScreen>
               ClipRRect(borderRadius: BorderRadius.circular(14),
                 child: AspectRatio(aspectRatio: 16 / 9, child: GameArtwork(game: game))),
               const SizedBox(height: 12),
-              gameTitleRow(game,
-                landscape: MediaQuery.sizeOf(context).aspectRatio > 1,
-                quality: demo ? demoStreamFormat(game).summary : null),
-              if (metadata?.genres.isNotEmpty == true) Text(metadata!.genres.join(' · '), style: const TextStyle(color: secondaryText)),
-              if (metadata?.shortDescription.isNotEmpty == true) ...[
-                const SizedBox(height: 12),
-                Text(metadata!.shortDescription, style: const TextStyle(color: secondaryText, height: 1.4)),
-              ],
-              if (demo || embeddedStreaming) ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.tune),
-                title: const Text('Game Settings'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  if (closeOnAction && embeddedStreaming) onClose();
-                  editDemoGame(game);
-                },
-              ),
-              const SizedBox(height: 12),
-              Row(children: [launch, const Spacer(), gameFavouriteButton(game)]),
+              Builder(builder: (context) {
+                final metrics = GameDetailMetrics(1, MediaQuery.textScalerOf(context),
+                  Directionality.of(context), Theme.of(context).textTheme.bodyMedium!,
+                  portraitAbove: false, compact: false);
+                return Column(children: [
+                  gameTitleRow(game, metrics),
+                  const Divider(height: 1),
+                  Row(children: [
+                    const Expanded(child: Text('Origin')),
+                    gameFavouriteButton(game),
+                  ]),
+                  SizedBox(width: double.infinity, child: launch),
+                  if (demo || embeddedStreaming)
+                    gameSettingsRow(demo ? demoStreamFormat(game) : null, metrics,
+                      onTap: () {
+                        if (closeOnAction && embeddedStreaming) onClose();
+                        editDemoGame(game);
+                      }),
+                  const Divider(height: 1),
+                ]);
+              }),
             ]),
           )),
           backToLibraryButton(onClose),
@@ -1794,19 +1798,24 @@ class _EchoScreenState extends State<EchoScreen>
           future: quality,
           builder: (context, snapshot) {
             final format = (live ? demoSessionFormat : null) ?? snapshot.data;
+            final fullscreen = live && demoFullscreen;
+            final geometry = GameDetailLayout.solve(
+              inlinePane.size, live ? (format?.aspectRatio ?? 16 / 9) : 16 / 9,
+              MediaQuery.textScalerOf(context), Directionality.of(context),
+              Theme.of(context).textTheme.bodyMedium!,
+            );
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: live && demoFullscreen,
-              artwork: GameArtwork(game: game, asset: GameAsset.landscape),
+              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.contain),
               video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
-              onExpand: live && !demoDisconnected ? openInlineFullscreen : null,
-              details: androidGameDetails(
-                game,
-                format?.summary ??
-                    (snapshot.hasError ? 'Stream settings unavailable' : 'Loading stream settings…'),
-                landscape: InlineGamePlayer.usesLandscapeDetails(inlinePane.size),
-                fullscreen: live && demoFullscreen,
-              ),
+              controls: live && !demoDisconnected ? PreviewControls(
+                aspectRatio: format?.aspectRatio ?? 16 / 9,
+                fullscreen: fullscreen,
+                onToggle: fullscreen ? minimizeDemoSession : openInlineFullscreen,
+              ) : null,
+              detailLayout: geometry,
+              details: androidGameDetails(game, format, geometry, fullscreen: fullscreen),
               keepArtworkSize: true,
               inlinePane: inlinePane,
               artworkBoundsKey: inlineArtworkKey,
@@ -1824,7 +1833,7 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
-  Widget backToLibraryButton(VoidCallback? onPressed) => Align(
+  Widget backToLibraryButton(VoidCallback? onPressed, {TextStyle? style}) => Align(
     alignment: AlignmentDirectional.centerStart,
     child: Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 8, 4),
@@ -1832,97 +1841,112 @@ class _EchoScreenState extends State<EchoScreen>
         key: const ValueKey('game-back-to-library'),
         onPressed: onPressed,
         icon: const Icon(Icons.arrow_back_rounded),
-        label: const Text('Back to Library'),
+        label: Text('Back to Library', maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
       ),
     ),
   );
 
-  Widget androidGameDetails(Game game, String quality, {
-    required bool landscape,
+  Widget androidGameDetails(Game game, StreamFormat? format, GameDetailLayout geometry, {
     required bool fullscreen,
-  }) => Column(children: [
-    Expanded(child: SingleChildScrollView(
-      key: PageStorageKey('game-details-${game.id}'),
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        gameTitleRow(game, quality: quality, landscape: landscape),
-        const SizedBox(height: 8),
-        androidGameActions(game),
+  }) {
+    final metrics = geometry.metrics;
+    final content = Padding(
+      padding: EdgeInsets.fromLTRB(metrics.padding, metrics.padding, metrics.padding, 0),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        gameTitleRow(game, metrics),
+        SizedBox(height: metrics.gap),
+        const Divider(height: 1),
+        androidGameActions(game, metrics),
         if (demo || embeddedStreaming)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            minTileHeight: 48,
-            title: const Text('Edit stream settings', maxLines: 2, overflow: TextOverflow.ellipsis),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: busy ? null : () => editDemoGame(game),
-          ),
-        ...androidGameDescription(game),
+          gameSettingsRow(format, metrics, onTap: busy ? null : () => editDemoGame(game)),
       ]),
-    )),
-    if (!fullscreen)
-      backToLibraryButton(launching == null ? () => clearDetails(keepLibraryPosition: true) : null),
-  ]);
+    );
+    return Column(children: [
+      Expanded(child: geometry.scroll
+        ? SingleChildScrollView(key: PageStorageKey('game-details-${game.id}'), child: content)
+        : Align(alignment: Alignment.topCenter, child: content)),
+      if (!fullscreen) ...[
+        Padding(padding: EdgeInsets.symmetric(horizontal: metrics.padding),
+          child: const Divider(height: 1)),
+        SizedBox(height: metrics.controlHeight, child: backToLibraryButton(
+          launching == null ? () => clearDetails(keepLibraryPosition: true) : null,
+          style: metrics.action,
+        )),
+      ],
+    ]);
+  }
 
-  Widget gameTitleRow(Game game, {String? quality, required bool landscape}) {
-    final portraitWidth = landscape ? 40.0 : 48.0;
-    final portraitHeight = portraitWidth * 1.5;
-    final theme = Theme.of(context).textTheme.bodyMedium!.copyWith(inherit: false);
-    final scaler = MediaQuery.textScalerOf(context);
-    final titleStyle = theme.copyWith(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -1);
-    final creditsStyle = theme.copyWith(fontSize: 12, color: secondaryText);
-    final qualityStyle = theme.copyWith(fontSize: 13, color: secondaryText);
-    StrutStyle strut(TextStyle style) => StrutStyle.fromTextStyle(style, forceStrutHeight: true);
-    double reservedHeight(TextStyle style, String lines) {
-      final painter = TextPainter(
-        text: TextSpan(text: lines, style: style),
-        textDirection: Directionality.of(context),
-        textScaler: scaler,
-        strutStyle: strut(style),
-      )..layout();
-      final height = painter.height;
-      painter.dispose();
-      return height;
-    }
-    final textHeight = (reservedHeight(titleStyle, 'Hg\nHg') +
-        reservedHeight(creditsStyle, 'Hg') +
-        (quality == null ? 0 : reservedHeight(qualityStyle, 'Hg\nHg'))).ceilToDouble();
+  Widget gameSettingsRow(StreamFormat? quality, GameDetailMetrics metrics, {
+    required VoidCallback? onTap,
+  }) => SizedBox(
+    height: metrics.settingsHeight,
+    child: InkWell(
+      key: const ValueKey('game-stream-settings'),
+      onTap: onTap,
+      child: Row(children: [
+        Expanded(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(quality?.dimensions ?? 'Stream quality unavailable', maxLines: 1,
+              softWrap: false, overflow: TextOverflow.ellipsis, style: metrics.small,
+              strutStyle: GameDetailMetrics.strut(metrics.small)),
+            Text(quality?.videoQuality ?? '—', maxLines: 1, softWrap: false,
+              overflow: TextOverflow.ellipsis, style: metrics.small.copyWith(color: secondaryText),
+              strutStyle: GameDetailMetrics.strut(metrics.small)),
+            Text('Edit game settings', maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: metrics.action.copyWith(color: accent), strutStyle: GameDetailMetrics.strut(metrics.action)),
+          ],
+        )),
+        const Icon(Icons.chevron_right, size: 24),
+      ]),
+    ),
+  );
+
+  Widget gameTitleRow(Game game, GameDetailMetrics metrics) {
     final metadata = catalog.metadataFor(game);
     final developers = metadata?.developers.join(' · ') ?? '';
     final year = metadata?.releaseYear ?? '';
+    final portrait = SizedBox(
+      key: const ValueKey('game-detail-portrait'),
+      width: metrics.portraitWidth, height: metrics.portraitHeight,
+      child: AnimatedBuilder(
+        animation: gamePageAnimation,
+        child: GameCover(key: androidLayout ? headerCoverKey : null, game: game),
+        builder: (context, cover) => Opacity(
+          opacity: androidLayout && gamePageSource != null && gamePageDestination != null
+            ? const Interval(.8, 1).transform(androidExpandCurve.transform(gamePageAnimation.value))
+            : 1,
+          child: cover,
+        ),
+      ),
+    );
+    final alignment = metrics.portraitAbove ? TextAlign.center : TextAlign.start;
+    final text = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: metrics.portraitAbove ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Text(catalog.titleFor(game), key: const ValueKey('game-detail-title'),
+          maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: alignment,
+          style: metrics.title, strutStyle: GameDetailMetrics.strut(metrics.title)),
+        if (developers.isNotEmpty || year.isNotEmpty)
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            if (developers.isNotEmpty)
+              Flexible(child: Text(developers, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small))),
+            if (year.isNotEmpty)
+              Text(developers.isEmpty ? year : ' · $year', maxLines: 1,
+                style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small)),
+          ]),
+      ],
+    );
     return SizedBox(
       key: const ValueKey('game-detail-header'),
-      height: textHeight > portraitHeight ? textHeight : portraitHeight,
-      child: Row(children: [
-        SizedBox(key: const ValueKey('game-detail-portrait'),
-          width: portraitWidth, height: portraitHeight, child: AnimatedBuilder(
-            animation: gamePageAnimation,
-            child: GameCover(key: androidLayout ? headerCoverKey : null, game: game),
-            builder: (context, cover) => Opacity(
-              opacity: androidLayout && gamePageSource != null && gamePageDestination != null
-                  ? const Interval(.8, 1).transform(androidExpandCurve.transform(gamePageAnimation.value))
-                  : 1,
-              child: cover,
-            ),
-          )),
-        const SizedBox(width: 10),
-        Expanded(child: Column(
-          key: const ValueKey('game-detail-header-text'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(catalog.titleFor(game), maxLines: 2, overflow: TextOverflow.ellipsis, style: titleStyle, strutStyle: strut(titleStyle)),
-            if (developers.isNotEmpty || year.isNotEmpty)
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                if (developers.isNotEmpty)
-                  Flexible(child: Text(developers, maxLines: 1, overflow: TextOverflow.ellipsis, style: creditsStyle, strutStyle: strut(creditsStyle))),
-                if (year.isNotEmpty)
-                  Text(developers.isEmpty ? year : ' · $year', style: creditsStyle, strutStyle: strut(creditsStyle)),
-              ]),
-            if (quality != null)
-              Text(quality, maxLines: 2, overflow: TextOverflow.ellipsis, style: qualityStyle, strutStyle: strut(qualityStyle)),
-          ],
-        )),
-      ]),
+      height: metrics.headerHeight,
+      child: metrics.portraitAbove
+        ? Column(children: [portrait, SizedBox(height: metrics.gap),
+            Expanded(child: Center(child: text))])
+        : Row(children: [portrait, SizedBox(width: metrics.gap), Expanded(child: text)]),
     );
   }
 
@@ -1939,25 +1963,7 @@ class _EchoScreenState extends State<EchoScreen>
     );
   });
 
-  List<Widget> androidGameDescription(Game game) {
-    final metadata = catalog.metadataFor(game);
-    if (metadata == null) return const [];
-    final facts = [
-      ...metadata.genres,
-      if (metadata.controllerSupport == 'full') 'Full controller support',
-      if (metadata.controllerSupport == 'partial') 'Partial controller support',
-    ];
-    return [
-      if (facts.isNotEmpty)
-        Padding(padding: const EdgeInsets.only(top: 12),
-          child: Text(facts.join(' · '), style: const TextStyle(color: secondaryText))),
-      if (metadata.shortDescription.isNotEmpty)
-        Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text(metadata.shortDescription)),
-    ];
-  }
-
-  Widget androidGameActions(Game game) {
+  Widget androidGameActions(Game game, GameDetailMetrics metrics) {
     final live = demoSession?.id == game.id;
     final pending = launching?.id == game.id;
     final disconnected = live && demoDisconnected;
@@ -1982,34 +1988,41 @@ class _EchoScreenState extends State<EchoScreen>
             ? status
             : status == 'Online' ? 'Origin online' : 'Origin · $status';
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(key: const ValueKey('game-detail-origin-row'), children: [
-        Expanded(child: Text(originStatus, maxLines: 2, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: secondaryText, fontSize: 12))),
-        gameFavouriteButton(game),
-      ]),
-      const SizedBox(height: 6),
-      GameLaunchButton(
-        key: const ValueKey('game-launch-button'),
-        label: label,
-        onPressed: action,
-        connecting: pending,
-        progress: demo && pending ? (launchStep + 1) / 4 : null,
-        closingAction: live && !disconnected,
+    final supplementalAction = pending && demo ? 'Cancel' : disconnected ? 'Close game' : null;
+    final statusText = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(notice ?? originStatus, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: metrics.small.copyWith(color: notice == null ? secondaryText : Theme.of(context).colorScheme.error)),
+        if (supplementalAction != null)
+          Text(supplementalAction, style: metrics.small.copyWith(color: accent)),
+      ],
+    );
+
+    return Column(children: [
+      SizedBox(
+        height: metrics.controlHeight,
+        child: Row(key: const ValueKey('game-detail-origin-row'), children: [
+          Expanded(child: supplementalAction == null ? statusText : InkWell(
+            onTap: pending ? (cancelled ? null : closeLaunch) : () => unawaited(closeDemoGame()),
+            child: statusText,
+          )),
+          gameFavouriteButton(game),
+        ]),
       ),
-      if (notice != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Semantics(liveRegion: true, child: Text(notice,
-            style: TextStyle(color: Theme.of(context).colorScheme.error))),
+      SizedBox(
+        height: metrics.controlHeight,
+        child: GameLaunchButton(
+          key: const ValueKey('game-launch-button'),
+          label: label,
+          onPressed: action,
+          connecting: pending,
+          progress: demo && pending ? (launchStep + 1) / 4 : null,
+          closingAction: live && !disconnected,
+          compactStyle: metrics.action,
         ),
-      if (pending && demo)
-        TextButton(onPressed: cancelled ? null : closeLaunch, child: const Text('Cancel')),
-      if (disconnected)
-        TextButton(
-          onPressed: closingDemoGame ? null : () => unawaited(closeDemoGame()),
-          child: const Text('Close game'),
-        ),
+      ),
     ]);
   }
 

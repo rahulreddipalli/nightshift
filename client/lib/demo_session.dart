@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 
 import 'android_layout.dart';
 import 'artwork.dart';
+import 'game_detail_layout.dart';
 import 'game_catalog.dart';
 import 'models.dart';
 
@@ -81,17 +82,21 @@ class _Atmosphere extends CustomPainter {
 }
 
 class StreamFormat {
-  const StreamFormat(this.width, this.height, this.fps, this.bitrateMbps);
+  const StreamFormat(this.width, this.height, this.fps, this.bitrateMbps,
+      {this.encoding = 'Auto', this.hdr = false});
 
   final int width;
   final int height;
   final num fps;
   final num bitrateMbps;
+  final String encoding;
+  final bool hdr;
+
+  String get dimensions => '$width × $height × ${_displayNumber(fps)}Hz';
+  String get videoQuality =>
+      '$encoding · ${_displayNumber(bitrateMbps)} Mbps · ${hdr ? "HDR" : "SDR"}';
 
   double get aspectRatio => width / height;
-
-  String get summary =>
-      '$width × $height · ${_displayNumber(fps)} Hz · ${_displayNumber(bitrateMbps)} Mbps';
 
   static String _displayNumber(num value) =>
       value.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
@@ -106,11 +111,12 @@ class InlineGamePlayer extends StatelessWidget {
     this.artwork,
     required this.details,
     this.keepArtworkSize = false,
+    this.detailLayout,
+    this.controls,
     this.inlinePane,
     this.artworkBoundsKey,
     this.instantFullscreen = false,
     this.onVideoPainted,
-    this.onExpand,
   });
 
   static const transitionDuration = Duration(milliseconds: 320);
@@ -123,7 +129,8 @@ class InlineGamePlayer extends StatelessWidget {
   final Widget? video;
   final Widget? artwork;
   final Widget details;
-  final VoidCallback? onExpand;
+  final GameDetailLayout? detailLayout;
+  final Widget? controls;
   final bool keepArtworkSize;
   final Rect? inlinePane;
   final GlobalKey? artworkBoundsKey;
@@ -145,6 +152,7 @@ class InlineGamePlayer extends StatelessWidget {
           aspectRatio: artwork == null ? aspectRatio : 16 / 9,
           expansion: expansion,
           keepArtworkSize: keepArtworkSize,
+          detailLayout: detailLayout,
           inlinePane: inlinePane,
           previewScale:
               MediaQuery.textScalerOf(context).scale(1).clamp(1, 3).toDouble(),
@@ -161,14 +169,10 @@ class InlineGamePlayer extends StatelessWidget {
               borderRadius: BorderRadius.circular(
                 keepArtworkSize && video == null ? artworkRadius : 0,
               ),
-              child: Semantics(
-                button: onExpand != null && !fullscreen,
-                label: onExpand != null && !fullscreen ? 'Expand player' : null,
-                child: GestureDetector(
-                  key: artworkBoundsKey,
-                  onTap: fullscreen ? null : onExpand,
-                  behavior: HitTestBehavior.opaque,
-                  child: ColoredBox(
+              child: SizedBox.expand(
+                key: artworkBoundsKey,
+                child: Stack(fit: StackFit.expand, children: [
+                  ColoredBox(
                     color: Colors.black,
                     child: _PlayerLayers(
                       artwork: artwork,
@@ -182,7 +186,8 @@ class InlineGamePlayer extends StatelessWidget {
                       aspectRatio: aspectRatio,
                     ),
                   ),
-                ),
+                  if (controls != null) controls!,
+                ]),
               ),
             ),
           ],
@@ -288,6 +293,7 @@ class _GamePageLayout extends MultiChildRenderObjectWidget {
     required this.expansion,
     required this.previewScale,
     required this.keepArtworkSize,
+    required this.detailLayout,
     required this.inlinePane,
     required super.children,
   });
@@ -296,16 +302,22 @@ class _GamePageLayout extends MultiChildRenderObjectWidget {
   final double expansion;
   final double previewScale;
   final bool keepArtworkSize;
+  final GameDetailLayout? detailLayout;
   final Rect? inlinePane;
 
   @override
   _RenderGamePage createRenderObject(BuildContext context) => _RenderGamePage(
-      aspectRatio, expansion, previewScale, keepArtworkSize, inlinePane);
+      aspectRatio,
+      expansion,
+      previewScale,
+      keepArtworkSize,
+      inlinePane,
+      detailLayout);
 
   @override
   void updateRenderObject(BuildContext context, _RenderGamePage renderObject) {
-    renderObject.updateGeometry(
-        aspectRatio, expansion, previewScale, keepArtworkSize, inlinePane);
+    renderObject.updateGeometry(aspectRatio, expansion, previewScale,
+        keepArtworkSize, inlinePane, detailLayout);
   }
 }
 
@@ -316,7 +328,7 @@ class _RenderGamePage extends RenderBox
         ContainerRenderObjectMixin<RenderBox, _GamePageParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _GamePageParentData> {
   _RenderGamePage(this._aspectRatio, this._expansion, this._previewScale,
-      this._keepArtworkSize, this._inlinePane);
+      this._keepArtworkSize, this._inlinePane, this._detailLayout);
 
   static const _previewLimit = .7;
 
@@ -325,19 +337,22 @@ class _RenderGamePage extends RenderBox
   double _previewScale;
   bool _keepArtworkSize;
   Rect? _inlinePane;
+  GameDetailLayout? _detailLayout;
 
   void updateGeometry(double aspectRatio, double expansion, double previewScale,
-      bool keepArtworkSize, Rect? inlinePane) {
+      bool keepArtworkSize, Rect? inlinePane, GameDetailLayout? detailLayout) {
     if (aspectRatio == _aspectRatio &&
         expansion == _expansion &&
         previewScale == _previewScale &&
         keepArtworkSize == _keepArtworkSize &&
-        inlinePane == _inlinePane) return;
+        inlinePane == _inlinePane &&
+        detailLayout == _detailLayout) return;
     _aspectRatio = aspectRatio;
     _expansion = expansion;
     _previewScale = previewScale;
     _keepArtworkSize = keepArtworkSize;
     _inlinePane = inlinePane;
+    _detailLayout = detailLayout;
     markNeedsLayout();
   }
 
@@ -354,6 +369,16 @@ class _RenderGamePage extends RenderBox
     final details = firstChild!;
     final player = childAfter(details)!;
     final pane = _inlinePane ?? (Offset.zero & size);
+    final geometry = _detailLayout;
+    if (geometry != null) {
+      details.layout(BoxConstraints.tight(geometry.info.size));
+      _position(details, pane.topLeft + geometry.info.topLeft);
+      final frame = Rect.lerp(
+          geometry.player.shift(pane.topLeft), Offset.zero & size, _expansion)!;
+      player.layout(BoxConstraints.tight(frame.size));
+      _position(player, frame.topLeft);
+      return;
+    }
     final stackedDetailsWidth = math.min(pane.width, 720.0);
     final preferredHeight =
         math.min(pane.width / _aspectRatio, pane.height * _previewLimit) /
@@ -364,14 +389,16 @@ class _RenderGamePage extends RenderBox
     final sideBySide = _keepArtworkSize
         ? InlineGamePlayer.usesLandscapeDetails(pane.size)
         : pane.width > pane.height &&
-            (pane.height < 480 || preferredHeight + requiredHeight > pane.height);
+            (pane.height < 480 ||
+                preferredHeight + requiredHeight > pane.height);
     final minimumInfoWidth = math.min(
       240.0 + (_previewScale - 1) * 72,
       math.max(0.0, pane.width - 144),
     );
     var sideDetailsWidth = _keepArtworkSize
         ? math.max(minimumInfoWidth, pane.width - pane.height * _aspectRatio)
-        : math.max(pane.width * (1 - _previewLimit), math.min(220.0, pane.width / 2));
+        : math.max(
+            pane.width * (1 - _previewLimit), math.min(220.0, pane.width / 2));
     if (!_keepArtworkSize &&
         sideBySide &&
         details.getMaxIntrinsicHeight(sideDetailsWidth) > pane.height) {
@@ -386,7 +413,8 @@ class _RenderGamePage extends RenderBox
         _keepArtworkSize ? sideArtworkWidth / _aspectRatio : pane.height;
     final stackedArtworkHeight = _keepArtworkSize
         ? math.min(pane.width / _aspectRatio, pane.height * _previewLimit)
-        : math.min(preferredHeight, math.max(0.0, pane.height - requiredHeight));
+        : math.min(
+            preferredHeight, math.max(0.0, pane.height - requiredHeight));
     final stackedArtworkWidth =
         _keepArtworkSize ? stackedArtworkHeight * _aspectRatio : pane.width;
     final inline = sideBySide
@@ -441,6 +469,7 @@ class GameLaunchButton extends StatelessWidget {
     this.connecting = false,
     this.progress,
     this.closingAction = false,
+    this.compactStyle,
   });
 
   final String label;
@@ -448,12 +477,14 @@ class GameLaunchButton extends StatelessWidget {
   final bool connecting;
   final double? progress;
   final bool closingAction;
+  final TextStyle? compactStyle;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final height =
-        math.max(48.0, MediaQuery.textScalerOf(context).scale(18) + 24);
+    final height = compactStyle == null
+        ? math.max(48.0, MediaQuery.textScalerOf(context).scale(18) + 24)
+        : double.infinity;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return SizedBox(
       width: double.infinity,
@@ -472,7 +503,7 @@ class GameLaunchButton extends StatelessWidget {
           if (connecting)
             ExcludeSemantics(
                 child: LinearProgressIndicator(
-              minHeight: height,
+              minHeight: 1,
               value: reduceMotion ? (progress ?? 0) : progress,
               color: const Color(0xff43578e),
               backgroundColor: const Color(0xff242d3f),
@@ -483,14 +514,15 @@ class GameLaunchButton extends StatelessWidget {
             liveRegion: connecting,
             child: Text(label,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: onPressed == null
-                          ? Colors.white
-                          : closingAction
-                              ? colorScheme.onErrorContainer
-                              : colorScheme.onPrimary,
-                    )),
+                style: (compactStyle ?? Theme.of(context).textTheme.labelLarge)
+                    ?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: onPressed == null
+                      ? Colors.white
+                      : closingAction
+                          ? colorScheme.onErrorContainer
+                          : colorScheme.onPrimary,
+                )),
           )),
         ]),
       ),
