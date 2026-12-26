@@ -98,7 +98,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     build = replace_once(build, 'include "x86", "x86_64", "armeabi-v7a", "arm64-v8a"', 'include "arm64-v8a"')
     build = re.sub(r'("obtainium_app_url",\s*)"https://apps\.obtainium[^"]+"',
                    r'\1"https://github.com/rahulreddipalli/nightshift"', build)
-    build = replace_once(build, "dependencies {", f"dependencies {{\n    implementation '{coordinates}'")
+    build = replace_once(build, "dependencies {", f"dependencies {{\n    implementation '{coordinates}'\n    implementation 'androidx.window:window-java:1.3.0'")
     app_gradle.write_text(build)
 
     manifest = artemis / "app/src/main/AndroidManifest.xml"

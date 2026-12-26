@@ -13,6 +13,8 @@ import java.util.Set;
 public final class EchoGameProfile {
     public static final String EXTRA = "com.nightshift.echo.GAME_PROFILE";
 
+    public static final String RESOLUTION = "com.nightshift.echo.STREAM_RESOLUTION";
+
     static final String[] VIDEO = {
         "list_resolution", "list_fps", "checkbox_enable_hdr"
     };
@@ -65,7 +67,11 @@ public final class EchoGameProfile {
     public static Map<String, ?> overrides(Context context) {
         if (!(context instanceof Activity)) return Collections.emptyMap();
         String id = ((Activity) context).getIntent().getStringExtra(EXTRA);
-        return id == null ? Collections.emptyMap() : gameValues(context, id);
+        if (id == null) return Collections.emptyMap();
+        Map<String, Object> values = new HashMap<>(gameValues(context, id));
+        String resolution = ((Activity) context).getIntent().getStringExtra(RESOLUTION);
+        if (resolution != null) values.put("list_resolution", resolution);
+        return values;
     }
 
     @SuppressWarnings("unchecked")

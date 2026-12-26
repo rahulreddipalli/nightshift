@@ -19,6 +19,8 @@ import 'preview_controls.dart';
 import 'artwork_settings.dart';
 import 'settings_view.dart';
 import 'resolution_fields.dart';
+import 'stream_resolution.dart';
+import 'stream_resolution_view.dart';
 
 void main() => runApp(const EchoApp());
 class EchoApp extends StatelessWidget {
@@ -146,6 +148,10 @@ class _EchoScreenState extends State<EchoScreen>
   bool closingDemoGame = false;
   String? demoCloseError;
   final demoSettings = DemoSettings();
+  final resolutionSettings = StreamResolutionSettings();
+  StreamSubscription<Object?>? resolutionDisplaySubscription;
+  bool measuredResolutionDisplay = false;
+  bool _explicitDemoResolution = false;
   final demoDefaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
   final demoProfiles = <String, Map<DemoSetting, String>>{};
   bool embeddedStreaming = false;
@@ -169,6 +175,11 @@ class _EchoScreenState extends State<EchoScreen>
     unawaited(catalog.initialize());
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadDemoSettings());
+    resolutionSettings.addListener(_resolutionChanged);
+    if (androidLayout) {
+      resolutionDisplaySubscription = const EventChannel('nightshift/resolution-display')
+          .receiveBroadcastStream().listen((_) => _measureResolutionDisplay(), onError: (Object _) {});
+    }
     search.addListener(() {
       if (!mounted) return;
       final active = search.text.trim().isNotEmpty;
@@ -190,6 +201,10 @@ class _EchoScreenState extends State<EchoScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!measuredResolutionDisplay) {
+      measuredResolutionDisplay = true;
+      _measureResolutionDisplay();
+    }
     final locale = View.of(context).platformDispatcher.locale.languageCode;
     catalog.language = switch (locale) {
       'de' => 'german', 'fr' => 'french', 'es' => 'spanish', 'it' => 'italian',
@@ -202,6 +217,24 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
+  @override
+  void didChangeMetrics() {
+    if (!androidLayout) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _measureResolutionDisplay();
+    });
+  }
+
+  void _measureResolutionDisplay() {
+    if (!mounted || !androidLayout) return;
+    unawaited(resolutionSettings.measure(View.of(context).display.size)
+      .catchError((Object _) {}));
+  }
+
+  void _resolutionChanged() {
+    if (mounted) setState(() => detailQuality = null);
+  }
+
   void _catalogChanged() {
     if (mounted) setState(() {});
   }
@@ -210,6 +243,9 @@ class _EchoScreenState extends State<EchoScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     catalog.removeListener(_catalogChanged);
+    unawaited(resolutionDisplaySubscription?.cancel());
+    resolutionSettings.removeListener(_resolutionChanged);
+    resolutionSettings.dispose();
     if (widget.catalog == null) catalog.dispose();
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     search.dispose();
@@ -237,6 +273,7 @@ class _EchoScreenState extends State<EchoScreen>
     if (materialsActive != active) setState(() => materialsActive = active);
     if (!loaded) return;
     if (active) {
+      _measureResolutionDisplay();
       if (detailGameId == null && !demoFullscreen) restoreGameFocus();
       if (page == EchoPage.origin && embeddedStreaming && !demo) unawaited(beginDiscovery());
       if (!busy && !demo) unawaited(sync());
@@ -245,6 +282,7 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
   Future<void> loadDemoSettings() async {
+    _explicitDemoResolution = await demoSettings.read('defaults.resolution') != null;
     final profiles = <String, Map<DemoSetting, String>>{};
     final defaults = Map<DemoSetting, String>.of(demoDefaults);
     final paired = await demoSettings.read('paired');
@@ -299,7 +337,7 @@ class _EchoScreenState extends State<EchoScreen>
           load: () => streamSettingsSnapshot(profile: profile),
           change: (key, value) => changeStreamSetting(key, value, profile: profile),
           action: (_) async => [],
-          reset: () => resetStreamProfile(profile),
+          reset: () => _resetResolutionProfile(profile),
         ),
       ));
       return;
@@ -734,7 +772,10 @@ class _EchoScreenState extends State<EchoScreen>
         if (!mounted || cancelled) return;
         final handedOffUnderCover = await coverInitialLaunch(game);
         if (!mounted || cancelled) return;
+        final quality = await effectiveStreamFormat(game);
+        if (!mounted || cancelled) return;
         final connected = await launchStream(s, original, game,
+          resolution: (quality.width, quality.height),
           artworkPath: artwork, reduceMotion: reduceMotion,
           cinematicLaunch: handedOffUnderCover);
         if (mounted) setState(() {
@@ -827,15 +868,88 @@ class _EchoScreenState extends State<EchoScreen>
     return list;
   }
   Future<StreamFormat> effectiveStreamFormat(Game game) async {
+    if (!androidLayout && !embeddedStreaming) return demoStreamFormat(game);
+    await resolutionSettings.ready;
+    if (demo && !embeddedStreaming) {
+      final from = demoStreamFormat(game);
+      final choice = _demoResolutionChoice(game);
+      final size = choice.effective(resolutionSettings.display);
+      return size == null ? from : StreamFormat(size.$1, size.$2, from.fps, from.bitrateMbps);
+    }
     if (!embeddedStreaming) return demoStreamFormat(game);
     final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
     final quality = await streamLaunchQuality(id);
+    final oldSize = ((quality['width'] as num).toInt(), (quality['height'] as num).toInt());
+    final legacy = quality['resolutionOverridden'] == true || quality['resolutionConfigured'] == true
+        ? ResolutionChoice.legacy(oldSize) : null;
+    final choice = resolutionSettings.choice(id, _resolutionPosture, legacy: legacy,
+      inherit: quality['resolutionOverridden'] != true);
+    var size = androidLayout
+        ? choice.effective(resolutionSettings.display) ?? oldSize : oldSize;
+    if (androidLayout && choice.native) {
+      try {
+        size = await resolutionSettings.fitDecoder(id, choice.ratio, size);
+      } on PlatformException {
+        // Native launch validates dimensions again and reports the reason if unsupported.
+      }
+    }
+    final (width, height) = size;
     return StreamFormat(
-      (quality['width'] as num).toInt(), (quality['height'] as num).toInt(),
+      width, height,
       quality['fps'] as num, (quality['bitrate'] as num) / 1000,
       encoding: quality['encoding'] as String? ?? 'Auto',
       hdr: quality['hdr'] == true,
     );
+  }
+
+  DisplayPosture? get _resolutionPosture =>
+      resolutionSettings.separate ? resolutionSettings.activePosture : null;
+
+  ResolutionChoice _demoResolutionChoice(Game game) {
+    final manual = demoProfiles[game.id]?[DemoSetting.resolution];
+    final inherited = _explicitDemoResolution ? demoDefaults[DemoSetting.resolution] : null;
+    final old = manual ?? inherited;
+    return resolutionSettings.choice('demo-${game.id}', _resolutionPosture,
+      inherit: manual == null, legacy: old == null ? null : _demoResolutionSeed(old));
+  }
+
+  ResolutionChoice _demoResolutionSeed(String old) => ResolutionChoice.legacy(
+    parseCustomResolution(old) ?? switch (old) {
+      '1080p' => (1920, 1080),
+      '2160p' => (3840, 2160),
+      _ => (2560, 1440),
+    },
+  );
+
+  Widget _resolutionPage({String? profile, Game? game, ResolutionChoice? legacy,
+      bool inherit = true}) => StreamResolutionView(
+    settings: resolutionSettings, game: profile, legacy: legacy, inherit: inherit,
+    fitDecoder: embeddedStreaming
+        ? (ratio, size) => resolutionSettings.fitDecoder(profile, ratio, size) : null,
+    artwork: CatalogScope(notifier: catalog, child: GameArtwork(game: game ??
+      Game('steam-${demoSteamAppIds.first}', 'Steam game', null, null,
+        steamAppId: demoSteamAppIds.first))),
+  );
+
+  Future<SettingsRows> _resetResolutionProfile(String profile) async {
+    final rows = await resetStreamProfile(profile);
+    await resolutionSettings.resetGame(profile);
+    return rows;
+  }
+
+  void _openStandaloneResolution(BuildContext context, {Game? game}) {
+    final profile = game == null ? null : 'demo-${game.id}';
+    final manual = game == null ? null : demoProfiles[game.id]?[DemoSetting.resolution];
+    final old = manual ?? (_explicitDemoResolution ? demoDefaults[DemoSetting.resolution] : null);
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: const Text('Resolution')),
+        body: SafeArea(child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          children: [_resolutionPage(profile: profile, game: game,
+            legacy: old == null ? null : _demoResolutionSeed(old),
+            inherit: manual == null)])),
+      ),
+    ));
   }
 
   StreamFormat demoStreamFormat(Game game) {
@@ -1309,7 +1423,9 @@ class _EchoScreenState extends State<EchoScreen>
               load: () => streamSettingsSnapshot(profile: profile),
               change: (key, value) => changeStreamSetting(key, value, profile: profile),
               action: (_) async => [],
-              reset: () => resetStreamProfile(profile),
+              reset: () => _resetResolutionProfile(profile),
+              resolutionPage: (legacy, inherit) => _resolutionPage(
+                profile: profile, game: game, legacy: legacy, inherit: inherit),
             );
           }
           return settingsBody(useToolbar: true, onDemo: (value) {
@@ -1355,12 +1471,16 @@ class _EchoScreenState extends State<EchoScreen>
       appBar: AppBar(backgroundColor: Theme.of(context).colorScheme.surface,
         surfaceTintColor: Colors.transparent, title: Text('${catalog.titleFor(game)} settings')),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        fields('Video', const [DemoSetting.resolution, DemoSetting.refreshRate]),
+        ListTile(contentPadding: EdgeInsets.zero, title: const Text('Resolution'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _openStandaloneResolution(context, game: game)),
+        fields('Video', const [DemoSetting.refreshRate]),
         fields('Streaming', const [DemoSetting.bitrate]),
         TextButton(
           onPressed: () {
             final changed = profile.keys.toList();
             update(profile.clear);
+            unawaited(resolutionSettings.resetGame('demo-${game.id}'));
             for (final setting in changed) {
               saveDemoSetting('game.${game.id}.${setting.name}', null);
             }
@@ -1773,6 +1893,7 @@ class _EchoScreenState extends State<EchoScreen>
         load: streamSettingsSnapshot,
         change: changeStreamSetting,
         action: invokeStreamSetting,
+        resolutionPage: (legacy, inherit) => _resolutionPage(legacy: legacy),
         artworkSettings: ArtworkSettings(catalog: catalog),
       );
     }
@@ -1793,6 +1914,12 @@ class _EchoScreenState extends State<EchoScreen>
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
             title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Video, performance, audio and input settings' : 'Available when connected'),
             trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
+        if (androidLayout) Material(
+          type: MaterialType.transparency,
+          child: ListTile(contentPadding: EdgeInsets.zero,
+            title: const Text('Resolution'), trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openStandaloneResolution(context)),
+        ),
         const Divider(),
         Padding(padding: const EdgeInsets.symmetric(vertical: 9),
           child: Text(embeddedStreaming
@@ -1847,7 +1974,7 @@ class _EchoScreenState extends State<EchoScreen>
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: live && demoFullscreen,
-              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.contain,
+              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
                 onDisplayed: spillActive ? (bytes) {
                   displayedArtwork.value = (gameId: game.id, bytes: bytes);
                 } : null,

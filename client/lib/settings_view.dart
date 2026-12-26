@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'resolution_fields.dart';
+import 'stream_resolution.dart';
 
 typedef SettingsRows = List<Map<String, dynamic>>;
 typedef SettingWrite = Future<bool> Function(String key, Object value);
@@ -27,6 +28,7 @@ class EchoSettingsView extends StatefulWidget {
   final bool demo, demoEnabled, useToolbar;
   final String? gameName;
   final Widget? artworkSettings;
+  final Widget Function(ResolutionChoice? legacy, bool inherit)? resolutionPage;
   final Future<SettingsRows> Function()? reset;
   final ValueChanged<bool> onDemo;
   final Future<SettingsRows> Function() load;
@@ -34,14 +36,14 @@ class EchoSettingsView extends StatefulWidget {
   final Future<SettingsRows> Function(String key) action;
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
     required this.onDemo, required this.load, required this.change, required this.action,
-    this.gameName, this.reset, this.artworkSettings, this.useToolbar = false});
+    this.gameName, this.reset, this.artworkSettings, this.resolutionPage, this.useToolbar = false});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
 class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBindingObserver {
   SettingsRows pages = [];
   String? category, error;
-  bool advanced = false, loading = true, saving = false;
+  bool resolution = false, advanced = false, loading = true, saving = false;
   final menuPositions = PageStorageBucket();
   bool navigatingBack = false;
   @override void initState() {
@@ -67,13 +69,14 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
   void open(String? id, {bool advancedPage = false, bool backwards = false}) {
     setState(() {
       category = id;
+      resolution = false;
       advanced = advancedPage;
       navigatingBack = backwards;
       error = null;
     });
   }
 
-  void back() => open(advanced ? category : null, backwards: true);
+  void back() => open(advanced || resolution ? category : null, backwards: true);
   Future<bool> mutate(Future<SettingsRows> Function() operation) async {
     if (saving) return false;
     setState(() { saving = true; error = null; });
@@ -123,14 +126,15 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     final hub = selected == null;
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic']);
     final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
-    final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
-    final menu = (category, advanced);
+    final resolutionRow = rows.where((row) => row['key'] == 'list_resolution').firstOrNull;
+    final title = resolution ? 'Resolution' : hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
+    final menu = (category, advanced, resolution);
     final content = ListView(key: PageStorageKey(menu), primary: false, padding: EdgeInsets.fromLTRB(20, widget.useToolbar ? 12 : 4, 20, 28),
         children: [
           if (!widget.useToolbar) ...[
             Row(children: [
               if (!hub) ...[
-                IconButton(tooltip: advanced ? 'Back to category' : 'Back to settings',
+                IconButton(tooltip: advanced || resolution ? 'Back to category' : 'Back to settings',
                   onPressed: saving ? null : back, icon: const Icon(Icons.arrow_back_rounded)),
                 const SizedBox(width: 4),
               ],
@@ -147,7 +151,16 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             Expanded(child: Text(error!, style: TextStyle(color: colors.error))),
             if (hub) TextButton(onPressed: saving ? null : refresh, child: const Text('Retry')),
           ])),
-          if (hub) ...[
+          if (resolution) ...[
+            widget.resolutionPage!(
+              switch (parseCustomResolution(_str(resolutionRow?['value']))) {
+                final dimensions? when resolutionRow?['overridden'] == true || resolutionRow?['configured'] == true =>
+                  ResolutionChoice.legacy(dimensions),
+                _ => null,
+              },
+              resolutionRow?['overridden'] != true,
+            ),
+          ] else if (hub) ...[
             if (widget.gameName == null) card(SwitchListTile(contentPadding: EdgeInsets.zero, value: widget.demo,
               onChanged: widget.demoEnabled && !saving ? widget.onDemo : null,
               title: const Text('Demo mode', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -170,7 +183,13 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             const SizedBox(height: 16),
             if (widget.gameName == null) Text('Nightshift Echo · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
           ] else ...[
-            for (final setting in rows) card(SettingControl(
+            for (final setting in rows)
+              if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
+                routeTile(Icons.aspect_ratio, 'Resolution', '', () => setState(() {
+                  resolution = true;
+                  navigatingBack = false;
+                }))
+              else card(SettingControl(
               key: ValueKey(setting['key']), setting: setting,
               enabled: !saving && setting['enabled'] != false, write: write,
               action: (key) => mutate(() => widget.action(key)),
@@ -182,7 +201,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           ],
         ],
       );
-    final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
+    final backLabel = hub ? 'Back' : advanced || resolution ? 'Back to category' : 'Back to settings';
     final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
     final scaler = MediaQuery.textScalerOf(context);
     final titleHeight = scaler.scale(22) * 1.25;

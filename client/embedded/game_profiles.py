@@ -34,6 +34,10 @@ def patch_game_profiles(artemis: Path) -> None:
             com.limelight.preferences.EchoGameProfile.EXTRA);
         if (echoProfile != null)
             gameIntent.putExtra(com.limelight.preferences.EchoGameProfile.EXTRA, echoProfile);
+        String echoResolution = parent.getIntent().getStringExtra(
+            com.limelight.preferences.EchoGameProfile.RESOLUTION);
+        if (echoResolution != null)
+            gameIntent.putExtra(com.limelight.preferences.EchoGameProfile.RESOLUTION, echoResolution);
         gameIntent.putExtra(Game.EXTRA_HOST,""")
     handler = java / "binding/input/ControllerHandler.java"
     code = handler.read_text()

@@ -130,6 +130,8 @@ public final class EchoSettingsBridge {
                 ListPreference list = (ListPreference) p;
                 row.put("kind", "choice");
                 row.put("value", list.getValue());
+                if ("list_resolution".equals(key))
+                    row.put("configured", PreferenceManager.getDefaultSharedPreferences(activity).contains(key));
                 List<Map<String,Object>> options = new ArrayList<>();
                 CharSequence[] labels = list.getEntries(), values = list.getEntryValues();
                 if (labels != null && values != null) {
@@ -369,13 +371,84 @@ public final class EchoSettingsBridge {
         } else throw new IllegalArgumentException("Invalid setting value.");
     }
 
+    public String validateLaunchResolution(String id, int width, int height) {
+        if (width < 2 || height < 2 || width > 5120 || height > 2400
+                || (width & 1) != 0 || (height & 1) != 0)
+            throw new IllegalArgumentException("Select a supported stream resolution.");
+        if (!supportsResolution(decoderLimits(id), width, height))
+            throw new IllegalArgumentException("The selected codec or device cannot decode "
+                + width + " × " + height + ". Choose a lower resolution or another codec.");
+        return width + "x" + height;
+    }
+
+    private List<Map.Entry<String, android.media.MediaCodecInfo.VideoCapabilities>> decoderLimits(String id) {
+        SharedPreferences prefs = id == null
+            ? PreferenceManager.getDefaultSharedPreferences(activity)
+            : EchoGameProfile.editor(activity, id);
+        PreferenceConfiguration quality = PreferenceConfiguration.readPreferences(activity, prefs);
+        String mime;
+        switch (quality.videoFormat) {
+            case FORCE_H264: mime = "video/avc"; break;
+            case FORCE_HEVC: mime = "video/hevc"; break;
+            case FORCE_AV1: mime = "video/av01"; break;
+            default: mime = null;
+        }
+        List<Map.Entry<String, android.media.MediaCodecInfo.VideoCapabilities>> limits = new ArrayList<>();
+        for (android.media.MediaCodecInfo codec : new android.media.MediaCodecList(
+                android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            if (codec.isEncoder() || (android.os.Build.VERSION.SDK_INT >= 29
+                    && !codec.isHardwareAccelerated())) continue;
+            for (String type : codec.getSupportedTypes()) {
+                if (mime != null ? !mime.equals(type)
+                        : !type.equals("video/avc") && !type.equals("video/hevc") && !type.equals("video/av01"))
+                    continue;
+                android.media.MediaCodecInfo.VideoCapabilities caps =
+                    codec.getCapabilitiesForType(type).getVideoCapabilities();
+                if (caps != null) limits.add(new java.util.AbstractMap.SimpleImmutableEntry<>(type, caps));
+            }
+        }
+        return limits;
+    }
+
+    private boolean supportsResolution(List<Map.Entry<String, android.media.MediaCodecInfo.VideoCapabilities>> limits,
+                                       int width, int height) {
+        for (Map.Entry<String, android.media.MediaCodecInfo.VideoCapabilities> limit : limits) {
+            if (width > 4096 && "video/avc".equals(limit.getKey())) continue;
+            if (limit.getValue().isSizeSupported(width, height)) return true;
+        }
+        return false;
+    }
+
+    private List<Integer> fitResolution(String profile, int width, int height, int x, int y) {
+        if (!(x == 16 && y == 9 || x == 8 && y == 5 ||
+              x == 64 && y == 27 || x == 4 && y == 3) ||
+              width <= 0 || height <= 0 || width > 5120 || height > 2400)
+            throw new IllegalArgumentException("Invalid display resolution.");
+        List<Map.Entry<String, android.media.MediaCodecInfo.VideoCapabilities>> limits = decoderLimits(profile);
+        for (int step = Math.min(width / (2 * x), height / (2 * y)); step > 0; step--) {
+            int candidateWidth = step * 2 * x;
+            int candidateHeight = step * 2 * y;
+            if (supportsResolution(limits, candidateWidth, candidateHeight))
+                return java.util.Arrays.asList(candidateWidth, candidateHeight);
+        }
+        throw new IllegalArgumentException("No compatible resolution for this codec and display.");
+    }
+
     public boolean handle(MethodCall call, MethodChannel.Result result) {
         try {
             switch (call.method) {
+                case "settingsFitResolution":
+                    result.success(fitResolution(call.argument("profile"), call.argument("width"),
+                        call.argument("height"), call.argument("x"), call.argument("y")));
+                    return true;
                 case "settingsLaunchQuality":
                     SharedPreferences launchPrefs = EchoGameProfile.editor(activity, call.argument("profile"));
                     PreferenceConfiguration quality = PreferenceConfiguration.readPreferences(activity, launchPrefs);
                     Map<String, Object> launchQuality = new HashMap<>();
+                    launchQuality.put("resolutionOverridden",
+                        EchoGameProfile.stored(activity, call.argument("profile")).contains("list_resolution"));
+                    launchQuality.put("resolutionConfigured",
+                        PreferenceManager.getDefaultSharedPreferences(activity).contains("list_resolution"));
                     launchQuality.put("width", quality.width);
                     launchQuality.put("height", quality.height);
                     launchQuality.put("fps", (double) quality.fps);

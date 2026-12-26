@@ -21,6 +21,26 @@ public class EchoActivity extends FlutterFragmentActivity {
     private EventChannel.EventSink playbackEvents;
     private boolean playerFullscreen;
     private EchoSettingsBridge settingsModel;
+    private androidx.window.java.layout.WindowInfoTrackerCallbackAdapter foldTracker;
+    private androidx.core.util.Consumer<androidx.window.layout.WindowLayoutInfo> foldListener;
+    private EventChannel.EventSink resolutionEvents;
+    private Boolean unfolded;
+    private boolean foldLayoutReady;
+
+    private java.util.Map<String, Object> resolutionDisplay() {
+        android.view.Display display = getWindow().getDecorView().getDisplay();
+        java.util.Map<String, Object> info = new java.util.HashMap<>();
+        if (display != null) {
+            android.view.Display.Mode mode = display.getMode();
+            info.put("width", mode.getPhysicalWidth());
+            info.put("height", mode.getPhysicalHeight());
+        }
+        boolean foldable = getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle")
+            || getPreferences(0).getBoolean("echo_detected_fold", false);
+        if (foldable && foldLayoutReady && unfolded != null)
+            info.put("posture", unfolded ? "unfolded" : "folded");
+        return info;
+    }
     public void invalidateSettingsModel() {
         if (settingsModel != null) settingsModel.invalidate();
     }
@@ -37,6 +57,24 @@ public class EchoActivity extends FlutterFragmentActivity {
             WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         controller.setAppearanceLightStatusBars(false);
         controller.setAppearanceLightNavigationBars(false);
+        foldTracker = new androidx.window.java.layout.WindowInfoTrackerCallbackAdapter(
+            androidx.window.layout.WindowInfoTracker.getOrCreate(this));
+        foldListener = layout -> {
+            boolean foldingFeature = false;
+            for (androidx.window.layout.DisplayFeature feature : layout.getDisplayFeatures()) {
+                if (feature instanceof androidx.window.layout.FoldingFeature) {
+                    foldingFeature = true;
+                    break;
+                }
+            }
+            if (foldingFeature && !getPreferences(0).getBoolean("echo_detected_fold", false))
+                getPreferences(0).edit().putBoolean("echo_detected_fold", true).apply();
+            foldLayoutReady = true;
+            unfolded = foldingFeature;
+            if (resolutionEvents != null) resolutionEvents.success(null);
+        };
+        foldTracker.addWindowLayoutInfoListener(this,
+            androidx.core.content.ContextCompat.getMainExecutor(this), foldListener);
     }
 
     @Override public void onConfigurationChanged(@NonNull android.content.res.Configuration config) {
@@ -72,6 +110,9 @@ public class EchoActivity extends FlutterFragmentActivity {
     }
     @Override protected void onDestroy() {
         EchoLaunch.removePlaybackListener(playbackEvents);
+        if (foldTracker != null && foldListener != null)
+            foldTracker.removeWindowLayoutInfoListener(foldListener);
+        resolutionEvents = null;
         EchoLaunch.dispose(this);
         if (origins != null) origins.close();
         super.onDestroy();
@@ -94,6 +135,14 @@ public class EchoActivity extends FlutterFragmentActivity {
                     playbackEvents = null;
                 }
             });
+        new EventChannel(engine.getDartExecutor().getBinaryMessenger(), "nightshift/resolution-display")
+            .setStreamHandler(new EventChannel.StreamHandler() {
+                @Override public void onListen(Object arguments, EventChannel.EventSink events) {
+                    resolutionEvents = events;
+                    events.success(null);
+                }
+                @Override public void onCancel(Object arguments) { resolutionEvents = null; }
+            });
         new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL)
             .setMethodCallHandler((call, result) -> {
                 try {
@@ -101,6 +150,9 @@ public class EchoActivity extends FlutterFragmentActivity {
                     switch (call.method) {
                         case "isEmbedded":
                             result.success(true);
+                            return;
+                        case "resolutionDisplay":
+                            result.success(resolutionDisplay());
                             return;
                         case "setPlayerFullscreen":
                             playerFullscreen = Boolean.TRUE.equals(call.argument("fullscreen"));
@@ -142,8 +194,15 @@ public class EchoActivity extends FlutterFragmentActivity {
                             Boolean hdr = call.argument("hdr");
                             if (hdr != null) intent.putExtra(Game.EXTRA_APP_HDR, hdr);
                             String profile = call.argument("profile");
-                            if (profile != null)
+                            if (profile != null) {
                                 intent.putExtra(com.limelight.preferences.EchoGameProfile.EXTRA, profile);
+                                Integer width = call.argument("streamWidth");
+                                Integer height = call.argument("streamHeight");
+                                if (width != null && height != null) {
+                                    String resolution = settingsModel.validateLaunchResolution(profile, width, height);
+                                    intent.putExtra(com.limelight.preferences.EchoGameProfile.RESOLUTION, resolution);
+                                }
+                            }
                             // Release the discovery poller before ShortcutTrampoline takes over.
                             origins.releaseForStream();
                             if (!EchoLaunch.begin(this, intent, result)) return;
@@ -157,6 +216,8 @@ public class EchoActivity extends FlutterFragmentActivity {
                         default:
                             result.notImplemented();
                     }
+                } catch (IllegalArgumentException e) {
+                    result.error("stream_resolution", e.getMessage(), null);
                 } catch (Exception e) {
                     result.error("stream_client", "Echo could not open the streaming engine: " +
                         e.getClass().getSimpleName(), null);

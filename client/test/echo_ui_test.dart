@@ -16,7 +16,7 @@ void main() {
   const stream = MethodChannel('nightshift/stream');
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'echo.demo.defaults.resolution': '1440p'});
     messenger.setMockMethodCallHandler(stream, (call) async => null);
   });
   tearDown(() => messenger.setMockMethodCallHandler(stream, null));
@@ -160,9 +160,13 @@ void main() {
     expect(find.text('2560 × 1440 × 60Hz'), findsOneWidget);
     await tester.tap(find.text('Edit game settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Use default (1440p)'));
+    await tester.tap(find.text('Resolution'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('2160p').last);
+    final lastStop = find.byKey(const ValueKey('resolution-dot-6'));
+    await tester.ensureVisible(lastStop);
+    await tester.tap(lastStop);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
@@ -787,6 +791,7 @@ void main() {
 
   testWidgets('Reset affects only the selected demo game profile', (tester) async {
     SharedPreferences.setMockInitialValues({
+      'echo.demo.defaults.resolution': '1440p',
       'echo.demo.game.steam-1091500.resolution': '2160p',
       'echo.demo.game.steam-1245620.resolution': '1080p',
     });

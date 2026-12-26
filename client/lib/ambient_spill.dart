@@ -78,7 +78,7 @@ class AmbientArtwork {
     if (content.isEmpty) return List.filled(sampleCount, Colors.transparent);
     final animated = demoProgress != null;
     final crop =
-        applyBoxFit(animated ? BoxFit.cover : BoxFit.contain, size, content);
+        applyBoxFit(BoxFit.cover, size, content);
     final source = Alignment.center.inscribe(crop.source, Offset.zero & size);
     final drift = animated ? demoArtDrift(demoProgress) : Offset.zero;
     final zoom = animated ? demoArtZoom : 1.0;
@@ -274,7 +274,7 @@ class _AmbientSpillState extends State<AmbientSpill>
     final viewport = widget.playerSize;
     if (viewport.isEmpty) return;
     final aspect =
-        motion == null ? artwork.size.aspectRatio : widget.videoAspect;
+        motion == null ? viewport.aspectRatio : widget.videoAspect;
     final width = math.min(viewport.width, viewport.height * aspect);
     final size = Size(width, width / aspect);
     final progress = motion?.value;
@@ -336,7 +336,7 @@ class _AmbientSpillState extends State<AmbientSpill>
       );
 
   double? _contentAspect() => widget.demoMotion == null
-      ? _artwork?.size.aspectRatio
+      ? widget.playerSize.isEmpty ? null : widget.playerSize.aspectRatio
       : widget.videoAspect;
 }
 
